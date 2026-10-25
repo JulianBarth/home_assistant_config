@@ -81,6 +81,11 @@ The Home energy dashboard uses four primary tabs: **Overview**, **Energy**, **Ch
 
 System-managed flags are read-only. Missing readings remain unavailable; partial telemetry uses warning styling, and unknown SoC is distinct from an empty battery. All original entity references remain accessible in the detail views. Automation behavior is unchanged by the visual redesign.
 
+The Ortsnetz participation and cost-dialog integration is documented in
+[ORTSNETZ_INTEGRATION_PLAN.md](ORTSNETZ_INTEGRATION_PLAN.md). Measurement upload
+and observation are deployed; private settings are excluded from Git and battery
+control remains disabled until controlled hardware commissioning.
+
 See [UI_DASHBOARD_GUIDE.md](UI_DASHBOARD_GUIDE.md) for current usage, validation, and installation. [ENERGY_FLOW_DESIGN.md](ENERGY_FLOW_DESIGN.md) documents the diagram's power conventions. The local [energy preview](previews/energy-flow.html) renders the real custom elements with illustrative scenarios.
 
 ## Getting Started

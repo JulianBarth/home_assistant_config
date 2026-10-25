@@ -57,6 +57,16 @@ views:
             grid_options:
               columns: full
               rows: auto
+          - type: button
+            name: Ortsnetz · Beitrag & Kosten
+            icon: mdi:transmission-tower
+            show_state: false
+            tap_action:
+              action: navigate
+              navigation_path: /energy-overview/ortsnetz
+            grid_options:
+              columns: full
+              rows: auto
       - type: grid
         column_span: 1
         cards:
@@ -2017,3 +2027,52 @@ views:
         text_only: true
         content: |
           # Manual service actions
+
+  - title: Ortsnetz
+    path: ortsnetz
+    icon: mdi:transmission-tower
+    subview: true
+    back_path: /energy-overview/overview
+    type: sections
+    max_columns: 2
+    theme: Energy calm
+    sections:
+      - type: grid
+        cards:
+          - type: custom:ortsnetz-support-card
+            entity: sensor.ortsnetz_support_session
+            grid_options:
+              columns: full
+              rows: auto
+      - type: grid
+        cards:
+          - type: history-graph
+            title: Netzspannung · letzte 24 Stunden
+            hours_to_show: 24
+            entities:
+              - sensor.ortsnetz_meter_voltage_l1
+              - sensor.ortsnetz_meter_voltage_l2
+              - sensor.ortsnetz_meter_voltage_l3
+          - type: statistics-graph
+            title: Bezug und Einspeisung · gemessene Energie
+            chart_type: bar
+            days_to_show: 30
+            period: day
+            stat_types:
+              - change
+            entities:
+              - sensor.ortsnetz_observed_import_kwh
+              - sensor.ortsnetz_observed_export_kwh
+          - type: markdown
+            title: Deine Entscheidung bleibt bei dir
+            content: |
+              Die Ortsnetz-Empfehlung startet keine Batterieaktion.
+              Ein Beitrag braucht eine frische Kostenschätzung und deine einmalige Freigabe.
+
+              **Kosten verstehen:** Die Schätzung berücksichtigt Stromtarif,
+              Einspeisevergütung, Verluste und den angesetzten Speicherverschleiß.
+              Spätere Nutzung und Preise sind Annahmen. Tatsächliche Netzenergie
+              wird separat erfasst; ihre Kosten sind nicht automatisch die Mehrkosten des Beitrags.
+
+              Entladen bedeutet hier Eigenverbrauch aus der Batterie, keine erzwungene Einspeisung.
+              Fehlende Daten, Inselbetrieb, manuelles Laden und Fahrzeugladen sperren einen Beitrag.

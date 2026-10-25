@@ -1,0 +1,36 @@
+quote:
+  name: Kostenangebot für Netzstützung
+  description: Erstellt eine 60 Sekunden gültige Schätzung; startet keine Steuerung.
+  fields:
+    minutes:
+      selector:
+        number:
+          min: 5
+          max: 30
+          unit_of_measurement: min
+    power_w:
+      selector:
+        number:
+          min: 250
+          max: 2000
+          unit_of_measurement: W
+confirm:
+  name: Einmalige Netzstützung freigeben
+  description: Prüft Token, Empfehlung und Kosten erneut. Nur bei explizit freigeschalteter Steuerung.
+  fields:
+    token:
+      required: true
+      selector:
+        text:
+    budget_eur:
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 20
+stop:
+  name: Netzstützung beenden
+apply:
+  name: Interne Anwendung durch Batteriekoordinator
+release:
+  name: Interne Freigabe durch Batteriekoordinator

@@ -14,6 +14,8 @@ frontend:
 lovelace:
   resource_mode: yaml
   resources:
+    - url: /local/ortsnetz-support-card.js?v=20261025-1
+      type: module
     - url: /local/energy-flow-card.js?v=20261016-2
       type: module
     - url: /hacsfiles/ha-sankey-chart/ha-sankey-chart.js
@@ -472,3 +474,6 @@ script: !include scripts.yaml
 scene: !include scenes.yaml
 modbus: !include modbus.yaml
 template: !include templates.yaml
+
+# Private local adapter settings; never commit the included file.
+ortsnetz_support: !include ortsnetz_private.yaml

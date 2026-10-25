@@ -167,7 +167,8 @@ hold_battery_soc:
     - condition: template
       value_template: >
         {% set soc = states('sensor.reading_energy_battery_soc_scaled') | float(default=-1) %}
-        {{ is_state('binary_sensor.grid_control_ready', 'on')
+        {{ states('sensor.ortsnetz_support_session') not in ['active', 'stopping']
+           and is_state('binary_sensor.grid_control_ready', 'on')
            and is_state('binary_sensor.inverter_data_valid', 'on')
            and is_state('input_boolean.battery_automation_on', 'on')
            and 0 < soc <= 10000 }}
@@ -430,7 +431,8 @@ set_dynamic_discharge_limit:
     - condition: template
       value_template: >
         {% set soc = states('sensor.reading_energy_battery_soc_scaled') | float(default=-1) %}
-        {{ is_state('binary_sensor.grid_control_ready', 'on')
+        {{ states('sensor.ortsnetz_support_session') not in ['active', 'stopping']
+           and is_state('binary_sensor.grid_control_ready', 'on')
            and is_state('binary_sensor.inverter_data_valid', 'on')
            and is_state('input_boolean.battery_automation_on', 'on')
            and 0 < soc <= 10000 }}
@@ -464,7 +466,8 @@ charge_battery_to_target:
       value_template: >
         {% set soc = states('sensor.reading_energy_battery_soc_scaled') | float(default=-1) %}
         {% set target = states('input_number.battery_target_soc') | float(default=-1) %}
-        {{ is_state('binary_sensor.inverter_data_valid', 'on')
+        {{ states('sensor.ortsnetz_support_session') not in ['active', 'stopping']
+           and is_state('binary_sensor.inverter_data_valid', 'on')
            and is_state('binary_sensor.grid_control_ready', 'on')
            and (is_state('input_boolean.battery_automation_on', 'on')
                 or is_state('input_boolean.manual_battery_charge', 'on'))

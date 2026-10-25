@@ -1,0 +1,12 @@
+# Copy to ortsnetz_private.yaml and fill from verified LOCAL device settings.
+# The real file is explicitly Git-ignored. Never put coordinates here;
+# upload coordinates belong in HA's private integration config entry.
+fronius_url: http://FRONIUS_LOCAL_HOST
+ac_limit_w: null
+# Battery DC limit from the exact inverter/battery combination, not PV kWp.
+dc_limit_w: null
+capacity_kwh: null
+export_eur_kwh: null
+notify_service: notify.YOUR_EXISTING_MOBILE_SERVICE
+# Keep false until live validation and controlled commissioning are complete.
+control_enabled: false

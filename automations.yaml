@@ -51,6 +51,8 @@
     # Fallback check every 5 minutes
     - platform: time_pattern
       minutes: "/5"
+    - platform: event
+      event_type: ortsnetz_support_tick
   action:
     - choose:
         # Missing data must release ALL battery restrictions, including a
@@ -72,6 +74,27 @@
                 entity_id:
                   - input_boolean.battery_no_discharging_active
                   - input_boolean.manual_battery_charge
+            - choose:
+                - conditions:
+                    - condition: template
+                      value_template: "{{ states('sensor.ortsnetz_support_session') in ['active', 'stopping'] }}"
+                  sequence:
+                    - service: ortsnetz_support.stop
+                    - service: ortsnetz_support.release
+        # Approved, bounded support uses the same serialized writer as all
+        # battery modes. A stopping session must release before normal modes.
+        - conditions:
+            - condition: state
+              entity_id: sensor.ortsnetz_support_session
+              state: "stopping"
+          sequence:
+            - service: ortsnetz_support.release
+        - conditions:
+            - condition: state
+              entity_id: sensor.ortsnetz_support_session
+              state: "active"
+          sequence:
+            - service: ortsnetz_support.apply
         # Master-off cleanup must bypass car debounce. Manual requests remain
         # independent of the automation switch and still use the safety gates.
         - conditions:

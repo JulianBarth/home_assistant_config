@@ -54,3 +54,19 @@ diagnostics/
 !tools/seasonal_model.py
 !tools/backtest_seasonal_model.py
 !tests/test_seasonal_model.py
+
+# Ortsnetz: reviewed source only. Runtime configuration and logs stay private.
+!custom_components/
+custom_components/*
+!custom_components/ortsnetz_support/
+!custom_components/ortsnetz_support/*.py
+!custom_components/ortsnetz_support/manifest.json
+!custom_components/ortsnetz_support/services.yaml
+!www/ortsnetz-support-card.js
+!previews/ortsnetz.html
+!tests/test_ortsnetz_support.py
+!tests/test_ortsnetz_card.cjs
+ortsnetz_private.yaml
+ortsnetz-upload-private.json
+ortsnetz_support.jsonl
+ortsnetz_support*.jsonl*
