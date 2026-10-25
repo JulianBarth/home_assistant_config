@@ -57,11 +57,15 @@ views:
             grid_options:
               columns: full
               rows: auto
-          - type: button
+          - type: tile
+            entity: sensor.netzspannungsstatus
             name: Ortsnetz · Beitrag & Kosten
             icon: mdi:transmission-tower
-            show_state: false
+            vertical: false
             tap_action:
+              action: navigate
+              navigation_path: /energy-overview/ortsnetz
+            icon_tap_action:
               action: navigate
               navigation_path: /energy-overview/ortsnetz
             grid_options:

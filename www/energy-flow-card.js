@@ -14,7 +14,11 @@ class EnergyFlowCard extends HTMLElement {
   setConfig(config) { this.config = {...config, entities:{...ENERGY_ENTITIES, ...config.entities}}; this.signature = ''; this.render(); }
   set hass(hass) {
     this._hass = hass;
-    const signature = JSON.stringify(Object.values(this.config?.entities || ENERGY_ENTITIES).map(id => hass.states[id]));
+    // Poll timestamps change even when the visible reading has not changed.
+    const signature = JSON.stringify(Object.values(this.config?.entities || ENERGY_ENTITIES).map(id => {
+      const state = hass.states[id];
+      return [state?.state, state?.attributes?.unit_of_measurement];
+    }));
     if (signature !== this.signature) { this.signature = signature; this.render(); }
   }
   getCardSize() { return this.config?.compact ? 6 : 9; }
@@ -70,7 +74,7 @@ class EnergyFlowCard extends HTMLElement {
       :host{container-type:inline-size;container-name:energy}@media(prefers-reduced-motion:reduce){.flow.active{animation:none;stroke-dasharray:none}}
     </style><ha-card><div class="content ${this.config.compact ? 'compact' : ''}"><div class="header"><div><div class="eyebrow">Your home · right now</div><h1>${esc(this.config.title || 'Energy in motion')}</h1></div><div class="live ${partial ? 'partial' : ''}" role="status">${partial ? 'PARTIAL DATA' : 'LIVE POWER'}</div></div><p class="subtitle">${status}</p><div class="diagram"><svg class="wires" viewBox="0 0 860 510" aria-hidden="true">${lines}</svg><svg class="mobile-wires" viewBox="0 0 400 580" aria-hidden="true"><path class="track" d="M200 78 V472"/>${mobileLines}</svg>${node('solar','Solar')}${node('grid','Grid')}${node('battery','Battery')}${node('home','House')}${node('car','Car charger')}<div class="hub"><svg viewBox="0 0 24 24"><path d="m13 2-8 12h7l-1 8 8-12h-7z"/></svg><span>Energy flow</span></div></div><div class="footer"><div class="metric"><span>Total consumption</span><strong>${this.power(load)}</strong></div><div class="metric"><span>Fronius solar</span><strong>${this.power(v.fronius)}</strong></div><div class="metric"><span>Balcony solar</span><strong>${this.power(v.balcony)}</strong></div></div>${partial ? `<div class="warning">Unavailable: ${[...missing, ...(v.soc === null ? ['battery SoC'] : [])].map(esc).join(', ')}. Select a device to check its sensor.</div>` : ''}<p class="note">Select a device for details. Animated dots show power direction.<br>Power in W / kW · Battery power is estimated from the inverter balance.</p></div></ha-card>`;
     this.shadowRoot.querySelectorAll('button[data-key]').forEach(button => button.addEventListener('click', () => this.dispatchEvent(new CustomEvent('hass-more-info',{detail:{entityId:this.config.entities[button.dataset.key]},bubbles:true,composed:true}))));
-    if (focusedKey) this.shadowRoot.querySelector(`[data-key="${focusedKey}"]`)?.focus();
+    if (focusedKey) this.shadowRoot.querySelector(`[data-key="${focusedKey}"]`)?.focus({preventScroll:true});
   }
 }
 if (!customElements.get('energy-flow-card')) customElements.define('energy-flow-card', EnergyFlowCard);

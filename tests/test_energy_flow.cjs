@@ -66,3 +66,34 @@ states['input_boolean.manual_battery_charge'].state='off';
 states['sensor.battery_optimization_data'].attributes.calculation_data.decision_reason='<script>alert(1)</script>';summary.hass={states};
 assert.match(summary.shadowRoot.innerHTML,/&lt;script&gt;/);
 console.log('Summary scenarios passed: price units and validity, island operation, manual target, escaped decision.');
+
+// A polled timestamp must not replace focused DOM or restart animations.
+run({grid:42});
+let renders=0;
+const render=card.render;
+card.render=function(){renders++;return render.call(this)};
+const stableStates=JSON.parse(JSON.stringify(card._hass.states));
+for(const state of Object.values(stableStates)) state.last_reported='2026-10-25T10:00:02Z';
+card.hass={states:stableStates};
+assert.equal(renders,0,'identical readings with fresh timestamps should not rebuild the card');
+
+// Updating a selected device preserves keyboard focus without scrolling back
+// to it after the user has scrolled farther down the dashboard.
+let focused=0;
+card.shadowRoot.activeElement={dataset:{key:'grid'}};
+card.shadowRoot.querySelector=selector=>{
+ assert.equal(selector,'[data-key="grid"]');
+ return {focus:options=>{focused++;assert.equal(options?.preventScroll,true)}};
+};
+stableStates[ids.grid].state='43';
+card.hass={states:stableStates};
+assert.equal(renders,1,'changed power still updates the card');
+assert.equal(focused,1,'focused device is restored without scrolling');
+stableStates[ids.grid].attributes.unit_of_measurement='kW';
+card.hass={states:stableStates};
+assert.equal(renders,2,'changed power units still update the card');
+assert.match(card.shadowRoot.innerHTML,/43.00 <small>kW/);
+card.shadowRoot.activeElement=null;
+stableStates[ids.grid].state='44';card.hass={states:stableStates};
+assert.equal(focused,2,'updates must not steal focus from elsewhere');
+console.log('Live-update regressions passed: timestamp-only polls, focus without scroll, unit changes, no focus stealing.');
