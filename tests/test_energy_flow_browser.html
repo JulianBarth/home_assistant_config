@@ -1,0 +1,53 @@
+<!doctype html><meta charset="utf-8"><title>Energy card DOM regression</title>
+<!-- Serve this fixture and www/energy-flow-card.js from a temporary directory.
+     Open /tests/test_energy_flow_browser.html; the fixed banner must say PASS.
+     Uses real custom-element lifecycle, SVG, focus and browser scroll anchoring. -->
+<style>body{margin:0;font:16px system-ui}main{width:min(100%,1000px);margin:auto}#result{position:fixed;right:0;top:0;background:#fff;padding:12px;z-index:10}footer{height:1800px}</style>
+<output id="result">Running real-browser regression…</output>
+<main><energy-status-card></energy-status-card><energy-flow-card></energy-flow-card><footer>Scroll stability fixture</footer></main>
+<script>
+let connected=0,disconnected=0;
+customElements.define('ha-card',class extends HTMLElement{connectedCallback(){connected++}disconnectedCallback(){disconnected++}});
+</script>
+<script src="../www/energy-flow-card.js"></script>
+<script>
+(async()=>{
+ const check=(ok,message)=>{if(!ok)throw Error(message)};
+ const flow=document.querySelector('energy-flow-card'),status=document.querySelector('energy-status-card');
+ flow.setConfig({compact:true});status.setConfig({});
+ const states={};for(const [k,id] of Object.entries(flow.config.entities))states[id]={state:k==='validity'?'on':k==='soc'?'70':'100',attributes:{unit_of_measurement:'W'}};
+ Object.assign(states,{
+  'sensor.computed_target_soc':{state:'80'},'sensor.battery_control_mode':{state:'normal'},
+  'sensor.tibber_cached_energy_prices':{state:'0.2',attributes:{unit_of_measurement:'EUR/kWh'}},
+  'binary_sensor.tibber_cached_price_data_valid':{state:'on'},'binary_sensor.grid_control_ready':{state:'on'},
+  'sensor.grid_connection_status':{state:'grid'},'input_boolean.battery_automation_on':{state:'on'},
+  'input_boolean.manual_battery_charge':{state:'off'},
+  'sensor.battery_optimization_data':{state:'80',attributes:{calculation_data:{decision_reason:'Bottom 25%: full target'}}}
+ });
+ const update=()=>{flow.hass={states};status.hass={states}};update();
+ const root=flow.shadowRoot,card=root.querySelector('ha-card'),style=root.querySelector('style'),button=root.querySelector('[data-key="grid"]'),path=root.querySelector('.flow.grid'),summary=status.shadowRoot.querySelector('ha-card');
+ button.focus({preventScroll:true});window.scrollTo(0,700);
+ await new Promise(requestAnimationFrame);const top=window.scrollY;
+ check(top>0,'fixture must actually scroll');
+ for(let i=0;i<100;i++){
+  states[flow.config.entities.grid]={state:String(100+i),attributes:{unit_of_measurement:'W'}};
+  states['sensor.tibber_cached_energy_prices'].state=String(.2+i/10000);
+  update();await new Promise(requestAnimationFrame);
+  check(root.querySelector('ha-card')===card,'flow ha-card was replaced');
+  check(root.querySelector('style')===style,'stylesheet was replaced');
+  check(root.querySelector('[data-key="grid"]')===button,'device button was replaced');
+  check(root.querySelector('.flow.grid')===path,'animated SVG was replaced');
+  check(status.shadowRoot.querySelector('ha-card')===summary,'summary ha-card was replaced');
+  check(root.activeElement===button,'keyboard focus was lost');
+  check(window.scrollY===top,'scroll changed during telemetry update');
+ }
+ check(connected===2&&disconnected===0,'custom card lifecycle restarted');
+ let clicks=0;flow.addEventListener('hass-more-info',()=>clicks++);button.click();check(clicks===1,'duplicate device handlers');
+ states[flow.config.entities.meter].state='unavailable';update();check(root.textContent.includes('PARTIAL DATA'),'offline warning missing');
+ states[flow.config.entities.meter].state='100';update();check(!root.querySelector('.warning'),'offline warning not removed');
+ check(root.querySelector('.note'),'footer removed when warning cleared');
+ check(root.querySelector('.flow.grid').namespaceURI==='http://www.w3.org/2000/svg','SVG namespace lost');
+ flow.setConfig({title:'<img src=x onerror=alert(1)>'});check(!root.querySelector('img'),'title not escaped');
+ document.querySelector('#result').textContent='PASS · 100 live updates · stable DOM, focus and scroll · single click handler · offline/recovery · SVG · escaping';
+})().catch(error=>{document.querySelector('#result').textContent='FAIL · '+error.message});
+</script>

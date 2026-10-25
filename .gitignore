@@ -35,6 +35,7 @@ diagnostics/
 # Energy-flow visualization and reproducible preview
 !www/energy-flow-card.js
 !tests/test_energy_flow.cjs
+!tests/test_energy_flow_browser.html
 !previews/
 !previews/energy-flow.html
 

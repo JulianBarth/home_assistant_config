@@ -88,12 +88,12 @@ card.shadowRoot.querySelector=selector=>{
 stableStates[ids.grid].state='43';
 card.hass={states:stableStates};
 assert.equal(renders,1,'changed power still updates the card');
-assert.equal(focused,1,'focused device is restored without scrolling');
+assert.equal(focused,0,'in-place updates must not invoke focus or scroll');
 stableStates[ids.grid].attributes.unit_of_measurement='kW';
 card.hass={states:stableStates};
 assert.equal(renders,2,'changed power units still update the card');
 assert.match(card.shadowRoot.innerHTML,/43.00 <small>kW/);
 card.shadowRoot.activeElement=null;
 stableStates[ids.grid].state='44';card.hass={states:stableStates};
-assert.equal(focused,2,'updates must not steal focus from elsewhere');
+assert.equal(focused,0,'updates must not steal focus from elsewhere');
 console.log('Live-update regressions passed: timestamp-only polls, focus without scroll, unit changes, no focus stealing.');

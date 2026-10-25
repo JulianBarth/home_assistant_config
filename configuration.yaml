@@ -16,7 +16,7 @@ lovelace:
   resources:
     - url: /local/ortsnetz-support-card.js?v=20261025-1
       type: module
-    - url: /local/energy-flow-card.js?v=20261025-3
+    - url: /local/energy-flow-card.js?v=20261025-4
       type: module
     - url: /hacsfiles/ha-sankey-chart/ha-sankey-chart.js
       type: module

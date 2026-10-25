@@ -9,6 +9,31 @@ const ENERGY_ENTITIES = {
   car_raw: 'sensor.wattpilot_charging_power', validity: 'binary_sensor.inverter_data_valid'
 };
 const esc = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// Retain ha-card, style, focused buttons and SVG paths across telemetry updates.
+// Replacing the shadow tree disconnects the layout/scroll anchor on every poll.
+function updateEnergyMarkup(root, markup) {
+  if (!root.firstChild) { root.innerHTML = markup; return; }
+  const template = document.createElement('template');
+  template.innerHTML = markup;
+  const sync = (parent, desired) => {
+    for (let i = 0; i < desired.childNodes.length; i++) {
+      const next = desired.childNodes[i], current = parent.childNodes[i];
+      if (!current) { parent.appendChild(next.cloneNode(true)); continue; }
+      if (current.nodeType !== next.nodeType || current.nodeName !== next.nodeName) {
+        parent.replaceChild(next.cloneNode(true), current); continue;
+      }
+      if (current.isEqualNode(next)) continue;
+      if (current.nodeType === 3) { current.data = next.data; continue; }
+      if (current.nodeType === 1) {
+        for (const attr of [...current.attributes]) if (!next.hasAttribute(attr.name)) current.removeAttribute(attr.name);
+        for (const attr of next.attributes) if (current.getAttribute(attr.name) !== attr.value) current.setAttribute(attr.name, attr.value);
+        sync(current, next);
+      }
+    }
+    while (parent.childNodes.length > desired.childNodes.length) parent.lastChild.remove();
+  };
+  sync(root, template.content);
+}
 class EnergyFlowCard extends HTMLElement {
   constructor() { super(); this.attachShadow({mode:'open'}); }
   setConfig(config) { this.config = {...config, entities:{...ENERGY_ENTITIES, ...config.entities}}; this.signature = ''; this.render(); }
@@ -59,8 +84,7 @@ class EnergyFlowCard extends HTMLElement {
     }).join('');
     const lines = drawLines(paths);
     const mobileLines = drawLines({solar:'M184 78 H200',grid:'M184 275 H200',battery:'M184 472 H200',home:'M200 177 H216',car:'M200 374 H216'});
-    const focusedKey = this.shadowRoot.activeElement?.dataset.key;
-    this.shadowRoot.innerHTML = `<style>
+    updateEnergyMarkup(this.shadowRoot, `<style>
       :host{display:block;--solar:#d59619;--grid:#5299de;--battery:#21aa86;--home:#ed8761;--car:#a08ae7;color:var(--primary-text-color,#213631);font-family:var(--paper-font-body1_-_font-family,system-ui,sans-serif)}
       *{box-sizing:border-box}ha-card{display:block;overflow:hidden;border-radius:var(--ha-card-border-radius,24px);background:var(--ha-card-background,var(--card-background-color,#fff));border:1px solid var(--divider-color,#e3ebe6);box-shadow:none}
       .content{padding:30px 34px 24px}.eyebrow{font-size:11px;text-transform:uppercase;letter-spacing:2px;color:var(--secondary-text-color,#73857a);font-weight:700}.header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:16px}h1{font-size:28px;letter-spacing:-1px;font-weight:600;margin:8px 0}.live{font-size:11px;letter-spacing:1px;background:rgba(33,170,134,.1);color:var(--battery);border-radius:30px;padding:8px 12px;white-space:nowrap}.live.partial{background:var(--energy-warning-background,#fff0d5);color:var(--energy-warning-color,#875400)}.live.partial:before{content:'!';font-weight:800}.live:before{content:'●';margin-right:7px}.subtitle{font-size:13px;color:var(--secondary-text-color,#73857a);margin:2px 0 0}
@@ -72,9 +96,10 @@ class EnergyFlowCard extends HTMLElement {
       }
       @container energy (max-width:430px){.footer{grid-template-columns:1fr;gap:12px}.footer .metric{display:flex;justify-content:space-between;align-items:baseline;gap:12px}.metric span{font-size:12px;margin:0}.metric strong{font-size:16px}.content{padding:20px 16px}.eyebrow{letter-spacing:1.3px}.live{font-size:10px;padding:7px 10px}.note{font-size:12px}}
       :host{container-type:inline-size;container-name:energy}@media(prefers-reduced-motion:reduce){.flow.active{animation:none;stroke-dasharray:none}}
-    </style><ha-card><div class="content ${this.config.compact ? 'compact' : ''}"><div class="header"><div><div class="eyebrow">Your home · right now</div><h1>${esc(this.config.title || 'Energy in motion')}</h1></div><div class="live ${partial ? 'partial' : ''}" role="status">${partial ? 'PARTIAL DATA' : 'LIVE POWER'}</div></div><p class="subtitle">${status}</p><div class="diagram"><svg class="wires" viewBox="0 0 860 510" aria-hidden="true">${lines}</svg><svg class="mobile-wires" viewBox="0 0 400 580" aria-hidden="true"><path class="track" d="M200 78 V472"/>${mobileLines}</svg>${node('solar','Solar')}${node('grid','Grid')}${node('battery','Battery')}${node('home','House')}${node('car','Car charger')}<div class="hub"><svg viewBox="0 0 24 24"><path d="m13 2-8 12h7l-1 8 8-12h-7z"/></svg><span>Energy flow</span></div></div><div class="footer"><div class="metric"><span>Total consumption</span><strong>${this.power(load)}</strong></div><div class="metric"><span>Fronius solar</span><strong>${this.power(v.fronius)}</strong></div><div class="metric"><span>Balcony solar</span><strong>${this.power(v.balcony)}</strong></div></div>${partial ? `<div class="warning">Unavailable: ${[...missing, ...(v.soc === null ? ['battery SoC'] : [])].map(esc).join(', ')}. Select a device to check its sensor.</div>` : ''}<p class="note">Select a device for details. Animated dots show power direction.<br>Power in W / kW · Battery power is estimated from the inverter balance.</p></div></ha-card>`;
-    this.shadowRoot.querySelectorAll('button[data-key]').forEach(button => button.addEventListener('click', () => this.dispatchEvent(new CustomEvent('hass-more-info',{detail:{entityId:this.config.entities[button.dataset.key]},bubbles:true,composed:true}))));
-    if (focusedKey) this.shadowRoot.querySelector(`[data-key="${focusedKey}"]`)?.focus({preventScroll:true});
+    </style><ha-card><div class="content ${this.config.compact ? 'compact' : ''}"><div class="header"><div><div class="eyebrow">Your home · right now</div><h1>${esc(this.config.title || 'Energy in motion')}</h1></div><div class="live ${partial ? 'partial' : ''}" role="status">${partial ? 'PARTIAL DATA' : 'LIVE POWER'}</div></div><p class="subtitle">${status}</p><div class="diagram"><svg class="wires" viewBox="0 0 860 510" aria-hidden="true">${lines}</svg><svg class="mobile-wires" viewBox="0 0 400 580" aria-hidden="true"><path class="track" d="M200 78 V472"/>${mobileLines}</svg>${node('solar','Solar')}${node('grid','Grid')}${node('battery','Battery')}${node('home','House')}${node('car','Car charger')}<div class="hub"><svg viewBox="0 0 24 24"><path d="m13 2-8 12h7l-1 8 8-12h-7z"/></svg><span>Energy flow</span></div></div><div class="footer"><div class="metric"><span>Total consumption</span><strong>${this.power(load)}</strong></div><div class="metric"><span>Fronius solar</span><strong>${this.power(v.fronius)}</strong></div><div class="metric"><span>Balcony solar</span><strong>${this.power(v.balcony)}</strong></div></div>${partial ? `<div class="warning">Unavailable: ${[...missing, ...(v.soc === null ? ['battery SoC'] : [])].map(esc).join(', ')}. Select a device to check its sensor.</div>` : ''}<p class="note">Select a device for details. Animated dots show power direction.<br>Power in W / kW · Battery power is estimated from the inverter balance.</p></div></ha-card>`);
+    this.shadowRoot.querySelectorAll('button[data-key]').forEach(button => {
+      button.onclick = () => this.dispatchEvent(new CustomEvent('hass-more-info',{detail:{entityId:this.config.entities[button.dataset.key]},bubbles:true,composed:true}));
+    });
   }
 }
 if (!customElements.get('energy-flow-card')) customElements.define('energy-flow-card', EnergyFlowCard);
@@ -130,9 +155,9 @@ class EnergyStatusCard extends HTMLElement {
       'Profitable but high percentile: minimum target':'Better prices are expected ahead; the planner keeps its minimum target.'
     };
     const reason = !ready ? 'Grid charging is paused until grid control is ready. Open Charging for the current conditions.' : manual ? 'Your manual target takes priority over the automatic charging plan.' : automation === 'off' ? 'Automatic battery charging is paused. Enable it in Controls when you are ready.' : automation !== 'on' ? 'Automation status is unavailable. Check diagnostics before relying on the charging plan.' : data?.decision_reason ? reasons[data.decision_reason] || data.decision_reason : 'Waiting for the planner to provide its next decision.';
-    this.shadowRoot.innerHTML = `<style>
+    updateEnergyMarkup(this.shadowRoot, `<style>
       :host{display:block;color:var(--primary-text-color,#213631);font-family:var(--paper-font-body1_-_font-family,system-ui,sans-serif);container-type:inline-size}*{box-sizing:border-box}ha-card{display:block;border:1px solid var(--divider-color,#e3ebe6);border-radius:var(--ha-card-border-radius,24px);background:var(--ha-card-background,var(--card-background-color,#fff));box-shadow:none;padding:24px}.metrics{display:grid;grid-template-columns:1fr 1fr 1.3fr;gap:24px}.metric{min-width:0}span{display:block;font-size:12px;color:var(--secondary-text-color,#65786d);line-height:1.5}strong{display:block;font-size:28px;font-weight:600;letter-spacing:-.7px;font-variant-numeric:tabular-nums;margin:5px 0;line-height:1.2}small{font-size:13px;font-weight:400;letter-spacing:0}.mode strong{font-size:20px;letter-spacing:-.4px}.decision{border-top:1px solid var(--divider-color,#e3ebe6);margin:20px 0 0;padding-top:16px;font-size:14px;line-height:1.6}.decision b{font-weight:600}.unknown{font-size:20px}.tag{display:inline-block;color:var(--energy-warning-color,#875400)}@container(max-width:540px){ha-card{padding:20px 16px}.metrics{grid-template-columns:1fr 1fr;gap:18px}.mode{grid-column:1/-1}.mode strong{font-size:20px}.decision{margin-top:16px}strong{font-size:27px}}
-    </style><ha-card><div class="metrics"><div class="metric"><span>Battery</span><strong>${soc === null ? '<small>Unavailable</small>' : `${Math.round(soc)}<small>%</small>`}</strong><span>${manual ? 'Manual target' : 'Smart target'} ${target === null ? 'unavailable' : `${Math.round(target)}%`}</span></div><div class="metric"><span>Electricity price</span><strong>${validPrice ? `${priceCt.toFixed(1)} <small>ct/kWh</small>` : '<small class="tag">Unavailable</small>'}</strong><span>Current price interval</span></div><div class="metric mode"><span>Operating mode</span><strong>${esc(mode)}</strong><span>${ready ? 'Grid control ready' : 'Check grid conditions'}</span></div></div><p class="decision"><b>${manual ? 'Your override' : 'Current decision'}</b> · ${esc(reason)}</p></ha-card>`;
+    </style><ha-card><div class="metrics"><div class="metric"><span>Battery</span><strong>${soc === null ? '<small>Unavailable</small>' : `${Math.round(soc)}<small>%</small>`}</strong><span>${manual ? 'Manual target' : 'Smart target'} ${target === null ? 'unavailable' : `${Math.round(target)}%`}</span></div><div class="metric"><span>Electricity price</span><strong>${validPrice ? `${priceCt.toFixed(1)} <small>ct/kWh</small>` : '<small class="tag">Unavailable</small>'}</strong><span>Current price interval</span></div><div class="metric mode"><span>Operating mode</span><strong>${esc(mode)}</strong><span>${ready ? 'Grid control ready' : 'Check grid conditions'}</span></div></div><p class="decision"><b>${manual ? 'Your override' : 'Current decision'}</b> · ${esc(reason)}</p></ha-card>`);
   }
 }
 if (!customElements.get('energy-status-card')) customElements.define('energy-status-card', EnergyStatusCard);

@@ -70,7 +70,7 @@ class DashboardTests(unittest.TestCase):
         for view in DASHBOARD['views']:
             self.assertIn(view['theme'], theme)
         config = (ROOT / 'configuration.yaml').read_text()
-        self.assertIn('/local/energy-flow-card.js?v=20261025-3', config)
+        self.assertIn('/local/energy-flow-card.js?v=20261025-4', config)
 
     def test_all_dashboard_templates_parse(self):
         env = Environment()
