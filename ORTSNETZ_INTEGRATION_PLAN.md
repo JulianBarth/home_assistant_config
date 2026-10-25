@@ -145,8 +145,12 @@ Die tatsächliche kontrafaktische Rechnung ohne Eingriff ist nicht beobachtbar.
 Lokal geprüft: Python-Syntax; YAML/Jinja; vorhandene Batterie-, Netz-, Preis- und
 Dashboard-Regressionen; neue Modell-, Statistik-, Freigabe-, Neustart-, Timeout-
 und Rückwegfälle; JS-Dialogbedienung; Desktop und 390-Pixel-Mobilansicht.
-Ergebnis nach den angeforderten Zusatzprüfungen: 195 Python-Tests und
+Ergebnis nach den angeforderten Zusatzprüfungen: 198 Python-Tests und
 10 JavaScript-Tests bestanden.
+Die Live-Prüfung ergänzt Fälle für unveränderte 0-W-Templatewerte und den
+SunSpec-Wert `65535` eines unbenutzten PV-Eingangs: Ein einzelner solcher Eingang
+ist zulässig, zwei nicht auswertbare Eingänge oder veraltete/fehlende Rohwerte
+bleiben ungültig. Zeitstempel der physischen Rohwerte entscheiden über Frische.
 HA-Laufzeitschnittstellen sind in den neuen Python-Tests gedoppelt. Zusätzlich
 wurde die tatsächliche HA-Konfiguration mit `ha core check` geprüft und die
 Integration live geladen. Die Tests sind kein physischer Batterie-Hardwaretest.

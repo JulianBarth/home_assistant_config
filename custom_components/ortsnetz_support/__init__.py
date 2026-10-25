@@ -151,8 +151,11 @@ class Engine(DataUpdateCoordinator):
         # Template timestamps can stay unchanged for hours at a genuine 0 W.
         # Validate the polled physical inputs instead of template change time.
         self.val('sensor.reading_energy_inverter_ac_output',-30000,30000,30)
-        self.val('sensor.fronius_dc_power_1',0,65534,60)
-        self.val('sensor.fronius_dc_power_2',0,65534,60)
+        channels = [self.val(f'sensor.fronius_dc_power_{i}',0,65535,60) for i in (1,2)]
+        # SunSpec's uint16 not-implemented sentinel is normal for an unused
+        # MPPT. It is distinct from missing/stale telemetry on either channel.
+        if all(value == 65535 for value in channels):
+            raise ValueError('Keine auswertbaren PV-Eingänge')
         self.val('sensor.fronius_dc_sf',-10,10)
         return self.val('sensor.battery_power',-30000,30000)
 

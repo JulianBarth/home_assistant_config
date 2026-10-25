@@ -518,6 +518,21 @@ class StableTelemetryTests(unittest.TestCase):
             with self.assertRaises(ValueError):e.battery_power()
 
     def test_unavailable_raw_source_never_becomes_zero_estimated_power(self):
-        for bad in ['unavailable','unknown','nan','inf','65535']:
+        for bad in ['unavailable','unknown','nan','inf','65536','-1']:
             e,values=self.make();values['sensor.fronius_dc_power_1'].state=bad
             with self.assertRaises(ValueError):e.battery_power()
+
+    def test_one_unimplemented_mppt_does_not_invalidate_valid_telemetry(self):
+        for channel in (1,2):
+            e,values=self.make();values[f'sensor.fronius_dc_power_{channel}'].state='65535'
+            self.assertEqual(e.battery_power(),0)
+
+    def test_both_unimplemented_mppts_cannot_establish_battery_power(self):
+        e,values=self.make()
+        for channel in (1,2):values[f'sensor.fronius_dc_power_{channel}'].state='65535'
+        with self.assertRaises(ValueError):e.battery_power()
+
+    def test_unimplemented_mppt_must_still_have_fresh_telemetry(self):
+        e,values=self.make();values['sensor.fronius_dc_power_2'].state='65535'
+        values['sensor.fronius_dc_power_2'].last_reported=datetime.now(timezone.utc)-timedelta(seconds=90)
+        with self.assertRaises(ValueError):e.battery_power()
