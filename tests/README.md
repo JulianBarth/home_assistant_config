@@ -89,6 +89,17 @@ confirmed uninstalled Afvalhulp catalog duplicate, preserving installed entries
 and unrelated metadata. The runtime patch now produces `0.4.0+local.4` from
 the installed Next Trip overlay `0.4.0+local.3`.
 
+Four additional identity tests cover the ENTSO-e sensor-domain correction,
+including all nine sensor descriptions and unchanged unique/device IDs:
+
+```sh
+.venv/bin/python tools/test_entsoe_domain.py /path/to/custom_components/entsoe
+```
+
+`tools/entsoe-domain-repair.patch` applies to v0.7.5 and produces the local
+`0.7.5+local.1` overlay. Live registry comparison checks that existing entity IDs
+and customized names remain unchanged.
+
 `DischargeCommandBoundaryTests` covers delayed watchdog execution after master-off
 and rejects invalid percentages before Modbus register conversion.
 

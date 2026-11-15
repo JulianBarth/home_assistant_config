@@ -1,7 +1,7 @@
 # Further bug fixes and deployment — 15 November 2026
 
 This release combines the three runtime fixes from
-[`BUG_REVIEW_2026-11-15.md`](BUG_REVIEW_2026-11-15.md) with four further fixes.
+[`BUG_REVIEW_2026-11-15.md`](BUG_REVIEW_2026-11-15.md) with five further fixes.
 The Wattpilot overlay becomes **0.4.0+local.4**. Deployment verification will
 be recorded below after activation.
 
@@ -31,6 +31,13 @@ be recorded below after activation.
    or customized records, preserve unrelated metadata, and cover idempotence.
    The original registry must be backed up and the repair applied while Core
    is stopped; no installed integration is removed or HACS source modified.
+5. **ENTSO-e created sensors using the integration domain.** Core warned that
+   nine entities would stop working in 2027.5. Four tests run the actual sensor
+   constructors for all nine descriptions; the unmodified source fails 18
+   domain assertions. The two entity-ID assignments now use `sensor`, retaining
+   every unique ID and the `entsoe` device identifiers. The existing registry
+   already uses `sensor` IDs, including customized names. The separate overlay
+   is `0.7.5+local.1`, reproduced by `tools/entsoe-domain-repair.patch`.
 
 The first three runtime repairs remain: firmware announcement parsing, package
 metadata reads outside the main event loop, and current device-registry lookup.
@@ -41,12 +48,13 @@ repairs are preserved and retested.
 
 ## Local verification
 
-All **285 Python tests and 10 JavaScript tests pass**:
+All **289 Python tests and 10 JavaScript tests pass**:
 
 - 243 configuration, control, model, accounting and catalog-repair tests.
 - 9 Wattpilot runtime tests.
 - 11 native Next Trip tests.
 - 22 connection/initialization tests.
+- 4 ENTSO-e sensor identity tests, covering nine descriptions each.
 - 10 energy-flow and Ortsnetz-card tests.
 
 The original live integration fails the new runtime and departure assertions;
@@ -63,7 +71,8 @@ under ignored `diagnostics/2026-11-15/{bug-review,further-review}/`.
 
 Pending activation and live checks. Runtime scope: `automations.yaml`,
 `scripts.yaml`, Wattpilot `update.py`, `diagnostics.py`, `utils.py`, `services.py`
-and `manifest.json`, plus the narrow offline HACS catalog repair. The earlier
+and `manifest.json`, plus the narrow offline HACS catalog repair and ENTSO-e
+`sensor.py` / `manifest.json`. The earlier
 model, dashboard and remaining configuration sources are already deployed and
 will be checked for drift. No software platform update, firmware flash or
 deliberate charging session is part of this release.
