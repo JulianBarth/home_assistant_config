@@ -199,10 +199,10 @@ views:
                   {% if ready not in ['unknown', 'unavailable'] and is_number(amount) %}
                   {% set deadline = today_at(ready) %}
                   {% set tomorrow = deadline <= now() %}
-                  Add **{{ amount | float | round(0) }} kWh** by
+                  Selected: **{{ amount | float | round(0) }} kWh** by
                   **{{ 'tomorrow' if tomorrow else 'today' }} {{ ready[:5] }}**.
 
-                  Energy added to the car, rather than a final battery percentage.
+                  Energy to add to the car. Tap **Set Next Trip** to apply.
                   {% else %}
                   Choose a ready-by time and the energy to add.
                   {% endif %}
@@ -557,6 +557,10 @@ views:
     theme: Energy calm
     sections:
       - type: grid
+        column_span: 1
+        cards:
+          - *next_trip_controls
+      - type: grid
         column_span: 2
         cards:
           - type: custom:energy-status-card
@@ -634,7 +638,6 @@ views:
       - type: grid
         column_span: 1
         cards:
-          - *next_trip_controls
           - type: entities
             title: Wallbox & Car
             show_header_toggle: false
@@ -868,7 +871,7 @@ views:
               title: Car Boost Decision Detail
               content: |
                 {% set data = state_attr('sensor.car_boost_energy_budget', 'calculation_data') %}
-                {% if data %}
+                {% if data and data.constraint_floor_wh is defined %}
                 **Budget:** {{ states('sensor.car_boost_energy_budget') }} Wh &nbsp; | &nbsp;
                 **Floor:** {{ state_attr('sensor.car_boost_energy_budget', 'floor_soc') }}% &nbsp; | &nbsp;
                 **Viable:** {{ states('binary_sensor.car_boost_viable') }}
