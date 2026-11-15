@@ -1,0 +1,74 @@
+# Further bug fixes and deployment — 15 November 2026
+
+This release combines the three runtime fixes from
+[`BUG_REVIEW_2026-11-15.md`](BUG_REVIEW_2026-11-15.md) with four further fixes.
+The Wattpilot overlay becomes **0.4.0+local.4**. Deployment verification will
+be recorded below after activation.
+
+## Further defects and test evidence
+
+1. **A pending Next Trip could undo the outage guard.** The script checked grid
+   permission before waiting for charger confirmations, then selected Next Trip
+   without checking again. Two failing tests lose permission during native
+   confirmation and the final switch write. The script now rechecks permission
+   immediately before changing mode. It leaves the charger in Eco in both cases.
+2. **Departure confirmation accepted malformed or disconnected data.** Converting
+   readback with `int()` accepted `False` as midnight and truncated fractional
+   seconds; malformed values aborted polling, and a disconnect could leave
+   cached time looking confirmed. Four new test methods reproduce these paths.
+   The service now requires a connected, initialized charger, rejects a
+   disconnect before confirmation, and polls past invalid values until valid
+   whole-second readback or timeout. No vehicle charging is initiated by tests.
+3. **The reconnect watchdog used the deprecated reload target.** The live log
+   warned that entity-targeted reload stops working in Core 2027.4. Two failing
+   tests now require the resolved `entry_id` and no reload for a missing entry.
+   The automation supplies the explicit entry ID and checks its availability.
+4. **A duplicate HACS catalog entry aborted startup tasks.** The live registry
+   has the same uninstalled repository name at IDs `1374033446` and `1453745002`.
+   GitHub's repository API independently confirms `1453745002` for
+   `Joery/hass-afvalhulp`. The narrow offline repair removes only the obsolete
+   uninstalled record. Six tests require matching identities, refuse installed
+   or customized records, preserve unrelated metadata, and cover idempotence.
+   The original registry must be backed up and the repair applied while Core
+   is stopped; no installed integration is removed or HACS source modified.
+
+The first three runtime repairs remain: firmware announcement parsing, package
+metadata reads outside the main event loop, and current device-registry lookup.
+`tools/wattpilot-runtime-repair.patch` includes all five affected integration
+files, including the manifest and the stronger Next Trip confirmation service.
+It applies after the existing connection and Next Trip patches. Those earlier
+repairs are preserved and retested.
+
+## Local verification
+
+All **285 Python tests and 10 JavaScript tests pass**:
+
+- 243 configuration, control, model, accounting and catalog-repair tests.
+- 9 Wattpilot runtime tests.
+- 11 native Next Trip tests.
+- 22 connection/initialization tests.
+- 10 energy-flow and Ortsnetz-card tests.
+
+The original live integration fails the new runtime and departure assertions;
+the original YAML fails all four new workflow/watchdog assertions. The catalog
+repair tests were written before implementing the migration. Runtime patch
+replay uses a separate baseline copy, applies with zero fuzz, and produces
+exactly the five reviewed source files. Full patched Python modules compile;
+Git whitespace checks pass.
+
+Private inputs, failing/passing outputs, replay and deployment manifests are
+under ignored `diagnostics/2026-11-15/{bug-review,further-review}/`.
+
+## Deployment record
+
+Pending activation and live checks. Runtime scope: `automations.yaml`,
+`scripts.yaml`, Wattpilot `update.py`, `diagnostics.py`, `utils.py`, `services.py`
+and `manifest.json`, plus the narrow offline HACS catalog repair. The earlier
+model, dashboard and remaining configuration sources are already deployed and
+will be checked for drift. No software platform update, firmware flash or
+deliberate charging session is part of this release.
+
+The prior uncommitted connection-repair maintenance and four historical review
+documents are included in the reviewed commit so the existing fixes and their
+evidence are retained together. Private logs, credentials and storage snapshots
+remain excluded from Git.

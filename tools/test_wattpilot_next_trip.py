@@ -16,14 +16,17 @@ class DepartureTests(unittest.IsolatedAsyncioTestCase):
         tree=ast.parse((ROOT/'services.py').read_text())
         node=next(n for n in tree.body if isinstance(n,ast.AsyncFunctionDef) and n.name=='async_service_SetNextTrip')
         self.props={'ftt':43200,'tds':1};self.events=[];self.writes=[]
-        self.confirm=True;self.sent=True
+        self.confirm=True;self.sent=True;self.readbacks=None;self.disconnect_on_send=False
         self.hass=types.SimpleNamespace(bus=types.SimpleNamespace(async_fire=lambda *args:self.events.append(args)))
-        self.charger=types.SimpleNamespace(name='test')
+        self.charger=types.SimpleNamespace(name='test',connected=True,allPropsInitialized=True)
         async def charger(*args):return self.charger
-        async def get_prop(_charger,key):return self.props.get(key)
+        async def get_prop(_charger,key):
+            if self.readbacks:return self.readbacks.pop(0)
+            return self.props.get(key)
         async def set_prop(_charger,key,value):
             self.writes.append((key,value))
             if self.confirm:self.props[key]=value
+            if self.disconnect_on_send:self.charger.connected=False
             return self.sent
         async def sleep(_seconds):pass
         ns=dict(HomeAssistant=object,ServiceCall=object,datetime=datetime,time=time,
@@ -70,6 +73,35 @@ class DepartureTests(unittest.IsolatedAsyncioTestCase):
         self.props['ftt']=25200
         await self.request('07:00:00')
         self.assertEqual(self.events[-1][1]['seconds'],25200)
+
+    async def test_malformed_readbacks_never_report_a_confirmed_deadline(self):
+        self.confirm=False
+        for value,requested in [(False,'00:00:00'),(27000.9,'07:30:00'),
+                                ('unavailable','07:30:00'),({},'07:30:00'),
+                                (float('nan'),'07:30:00')]:
+            with self.subTest(value=value):
+                self.props['ftt']=value
+                with self.assertRaises(TimeoutError):await self.request(requested)
+                self.assertEqual(self.events,[])
+
+    async def test_temporary_invalid_readback_can_recover_within_the_deadline(self):
+        self.confirm=False
+        self.readbacks=['unavailable',None,27000]
+        await self.request('07:30:00')
+        self.assertEqual(self.events[-1][1]['seconds'],27000)
+
+    async def test_disconnect_after_send_cannot_confirm_cached_time(self):
+        self.disconnect_on_send=True
+        with self.assertRaises(RuntimeError):await self.request('07:30:00')
+        self.assertEqual(self.events,[])
+
+    async def test_disconnected_or_uninitialized_charger_cannot_receive_a_request(self):
+        for attr in ('connected','allPropsInitialized'):
+            with self.subTest(attr=attr):
+                self.charger.connected=True;self.charger.allPropsInitialized=True
+                setattr(self.charger,attr,False)
+                with self.assertRaises(RuntimeError):await self.request('07:30:00')
+                self.assertEqual(self.writes,[])
 
 
 if __name__=='__main__':unittest.main(verbosity=2)

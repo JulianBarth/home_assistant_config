@@ -53,6 +53,25 @@ class SetupTests(unittest.IsolatedAsyncioTestCase):
   task.cancel()
   with self.assertRaises(asyncio.CancelledError): await task
   self.assertTrue(c.stopped,'Cancelled setup must stop the background reconnect worker')
+class NewClientTests(SetupTests):
+ async def asyncSetUp(self):
+  await super().asyncSetUp()
+  original=self.ns['async_ConnectCharger']
+  async def create(entry,data,c):
+   self.ns['wattpilot']=types.SimpleNamespace(Wattpilot=lambda **kwargs:c)
+   return await original(entry,{**data,'ip_address':'192.0.2.1'})
+  self.ns['async_ConnectCharger']=create
+class InitializationTests(unittest.TestCase):
+ def test_new_hello_clears_previous_initialization(self):
+  file=root/'wattpilot/src/wattpilot/__init__.py'; tree=ast.parse(file.read_text())
+  cls=next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=='Wattpilot')
+  hello=next(n for n in cls.body if isinstance(n,ast.FunctionDef) and n.name=='__on_hello')
+  ns={'_LOGGER':logging.getLogger('test')}
+  exec(compile(ast.Module(body=[hello],type_ignores=[]),str(file),'exec'),ns)
+  c=types.SimpleNamespace(_allPropsInitialized=True)
+  msg=types.SimpleNamespace(serial='test',manufacturer='test',devicetype='test',protocol='test')
+  ns['__on_hello'](c,msg)
+  self.assertFalse(c._allPropsInitialized)
 class Socket:
  def __init__(self,block=False): self.calls=0; self.entered=threading.Event(); self.closed=threading.Event(); self.block=block
  def run_forever(self):
@@ -63,11 +82,21 @@ class WorkerTests(unittest.TestCase):
  def setUp(self):
   file=root/'wattpilot/src/wattpilot/__init__.py'; tree=ast.parse(file.read_text())
   cls=next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=='Wattpilot')
-  cls.body=[n for n in cls.body if isinstance(n,ast.FunctionDef) and n.name in {'connect','disconnect','_set_disconnected'}]
+  cls.body=[n for n in cls.body if isinstance(n,ast.FunctionDef) and n.name in {'connect','disconnect','_set_disconnected','__on_open'}]
   ns={'threading':threading,'_LOGGER':logging.getLogger('test'),'RECONNECT_SECONDS':30,'CONST_CONNECTION_SENTINEL':'connection'}
   exec(compile(ast.Module(body=[cls],type_ignores=[]),str(file),'exec'),ns)
   self.c=ns['Wattpilot'](); self.c._wst=threading.Thread(); self.c._wsapp=Socket(); self.c._property_callback=None
- def tearDown(self): self.c.disconnect(); self.c._wst.join(2)
+ def tearDown(self):
+  self.c.disconnect()
+  if self.c._wst.ident is not None: self.c._wst.join(2)
+ def test_open_callback_accepts_active_connection(self):
+  self.c._wsapp=Socket(True); self.c.connect(); self.assertTrue(self.c._wsapp.entered.wait(1))
+  self.c._Wattpilot__on_open(self.c._wsapp)
+  self.assertFalse(self.c._wsapp.closed.is_set())
+ def test_open_callback_closes_late_handshake_after_disconnect(self):
+  self.c.disconnect(); late=Socket()
+  self.c._Wattpilot__on_open(late)
+  self.assertTrue(late.closed.is_set())
  def test_close_interrupts_backoff(self):
   self.c.connect(); self.assertTrue(self.c._wsapp.entered.wait(1)); self.c.disconnect(); self.c._wst.join(1); self.assertFalse(self.c._wst.is_alive())
  def test_duplicate_connect_does_not_spawn_second_worker(self):

@@ -1514,15 +1514,17 @@
         {% set s = states.select.wattpilot_charging_mode %}
         {{ s is not none
            and s.state in ['unavailable', 'unknown']
-           and (now() - s.last_changed).total_seconds() > 300 }}
+           and (now() - s.last_changed).total_seconds() > 300
+           and config_entry_id('select.wattpilot_charging_mode') is string
+           and config_entry_id('select.wattpilot_charging_mode') | length > 0 }}
   action:
     - service: notify.battery_log
       data:
         message: >
           {"schema":2,"ts":"{{ now().isoformat() }}","type":"grid","event":"wattpilot_reload_attempt","stale_minutes":{{ ((now() - states.select.wattpilot_charging_mode.last_changed).total_seconds() / 60) | round(0) }}}
     - service: homeassistant.reload_config_entry
-      target:
-        entity_id: select.wattpilot_charging_mode
+      data:
+        entry_id: "{{ config_entry_id('select.wattpilot_charging_mode') }}"
   mode: single
   max_exceeded: silent
 

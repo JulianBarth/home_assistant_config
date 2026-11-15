@@ -62,6 +62,10 @@ diagnostics/
 !tests/test_charging_policy.py
 !tools/test_wattpilot_next_trip.py
 !tools/wattpilot-next-trip.patch
+!tools/test_wattpilot_runtime.py
+!tools/wattpilot-runtime-repair.patch
+!tools/repair_hacs_catalog.py
+!tests/test_hacs_catalog_repair.py
 
 # Ortsnetz: reviewed source only. Runtime configuration and logs stay private.
 !custom_components/

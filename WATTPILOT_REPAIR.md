@@ -33,10 +33,11 @@ successfully. Its normally authenticated browser UI shows
 `sensor.wattpilot_carconnected = charging`, with activity recorded at 22:03:35
 Europe/Berlin, and the dashboard reports approximately 10.7 kW wallbox power.
 
-The source patch is in `tools/wattpilot-connection-repair.patch`. It is a
-zero-context patch against the installation baseline; apply it from the
-configuration root using `git apply --unidiff-zero` after checking the target
-version and keeping a backup. To test an
+The current source patch is in `tools/wattpilot-connection-repair.patch`. As of
+25 October 2026 it targets upstream v0.4.0, rather than the original v0.3.9
+installation. Apply it from the upstream repository root using
+`git apply --unidiff-zero` after checking the target version and keeping a backup.
+The patch also updates the upstream reconnect test expectation. To test an
 extracted copy of the integration without HA or third-party dependencies:
 
 ```sh
@@ -97,3 +98,98 @@ Setup cancellation now explicitly disconnects its client and propagates
 accepted; incomplete initialization still disconnects. All 11 connection tests
 pass, including the two new failure reproducers and an incomplete-status control
 case. The cumulative zero-context source patch includes these corrections.
+
+
+## Upgrade to v0.4.0 with preserved repairs — 25 October 2026
+
+Upstream source: `mk-maddin/wattpilot-HA`, tag `v0.4.0`, commit
+`404c197`. The deployed build identifies itself as `0.4.0+local.2`;
+the bundled client advances from upstream `0.2.2h` to `0.2.2j` in both
+version declarations. The complete component is upgraded; local lifecycle
+corrections are then applied without replacing upstream protocol fixes,
+secret redaction, configuration merging or hardware filtering.
+
+Preserved corrections:
+
+- Failed new connections and failed reconnects stop their worker.
+- Setup cancellation disconnects and re-raises `asyncio.CancelledError`.
+- A connection initialized on the final timeout poll is accepted; an
+  uninitialized connection still fails and disconnects.
+- One reconnect worker owns its stop event. Duplicate `connect()` calls cannot
+  spawn a second worker, and disconnect interrupts the reconnect backoff.
+- A new hello clears the previous connection's initialization flag.
+- The upstream `__on_open` callback retains its `_stop` flag contract, so
+  active connections open normally and late handshakes close after disconnect.
+
+Upstream v0.4.0 intentionally excludes live entity attributes from the recorder.
+Existing history remains, but attribute history receives no new samples.
+The reviewed live YAML matches the repository and does not use Wattpilot
+attribute-history charts; the additional storage-mode kiosk dashboard also
+does not use them. State history, statistics and live attributes remain usable.
+No history purge is needed.
+
+Reproduce offline validation:
+
+```sh
+python3 tools/test_wattpilot_connection.py /path/to/custom_components/wattpilot
+python -m pytest tests/ -v --tb=short  # in the patched upstream source tree
+python -m unittest discover -s tests -v  # in this configuration repository
+node --test tests/test_energy_flow.cjs
+```
+
+Results before deployment: 22 connection/initialization tests, 68 upstream unit
+tests and 139 configuration/controller tests pass; energy-flow checks pass.
+The upstream test that retained a failed existing connection is deliberately
+adapted to require disconnect, matching the preserved cleanup policy.
+The upstream real-Home-Assistant flow suite is not run locally; live setup,
+configuration validation and post-restart diagnostics provide deployment checks.
+
+The repair patch is based on the exact v0.4.0 release and includes the local
+build version and the adjusted upstream regression expectation. Do not blindly
+reapply it to another release. Future HACS updates can overwrite the repairs;
+compare and retest before upgrading. HACS was updated through its normal
+Home Assistant update action to register v0.4.0, then the tested overlay was
+restored and all 40 file hashes were verified again. No HACS storage metadata
+was edited manually.
+
+
+The initial v0.4.0 overlay exposed an additional upstream compatibility detail
+on the first live restart: `__on_open` reads `_stop`, which the older worker
+repair had replaced with a stop event. Two new tests reproduced the missing
+attribute and verify both an active open and a late handshake after disconnect.
+The final `0.4.0+local.2` build preserves `_stop` for the callback and keeps the
+per-worker stop event for reconnect ownership and interruptible backoff.
+
+
+Rollback baseline: `/config/backups/wattpilot-v040-20261025/baseline.tar`.
+The original component is also retained in `previous-component` in that
+folder. The baseline archive includes the integration and registry/HACS
+snapshots; only restore registry snapshots while Home Assistant is stopped
+and after reviewing any changes made since the backup. For an ordinary
+component rollback, restore only `custom_components/wattpilot`, validate the
+configuration and restart. The final tested overlay is retained remotely as
+`final-build/wattpilot` in the same backup folder.
+
+Registry verification after setup: all 76 pre-existing Wattpilot entity IDs and
+unique IDs remain unchanged, with one new entity added by v0.4.0.
+
+
+Final live verification:
+
+- HACS reports installed/latest v0.4.0 through the normal update dialog.
+- The component manifest reports `0.4.0+local.2`; all 40 source hashes match
+  the tested overlay after the HACS download and restoration.
+- Home Assistant restarted successfully and HTTP returned 200.
+- `ha core check` passed before activation and after the final restart.
+- Authenticated dashboard readback shows Wattpilot `Eco`, `no car`, and `0 W`.
+- The automatic controller record at 08:30 Europe/Berlin reports valid raw
+  power inputs, wallbox power `0 W`, and no active car charging.
+- No Wattpilot connection/setup error appears after the final startup; the
+  usual custom-integration warning remains. Existing dashboard-template and
+  other-integration warnings are outside this update's scope.
+- No physical charging session was started because no car was connected.
+
+The configuration YAML and existing entity IDs were preserved. The maintenance
+files changed in this repository are this document, `tests/README.md`,
+`tools/test_wattpilot_connection.py` and `tools/wattpilot-connection-repair.patch`.
+No commit or push was requested or performed.

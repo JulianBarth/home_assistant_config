@@ -69,6 +69,26 @@ on a fresh hello. The source patch
 is `tools/wattpilot-connection-repair.patch`; see `WATTPILOT_REPAIR.md` for the
 installation baseline and application instructions.
 
+`tools/test_wattpilot_runtime.py` adds nine offline regressions for firmware
+announcements, diagnostics running outside the event loop, and charger device
+lookup using the current Home Assistant API. Run against an extracted install:
+
+```sh
+.venv/bin/python tools/test_wattpilot_runtime.py /path/to/custom_components/wattpilot
+```
+
+The matching `tools/wattpilot-runtime-repair.patch` applies to the installed
+v0.4.0 overlay after the connection and Next Trip repairs. See
+`BUG_REVIEW_2026-11-15.md` for the failing baseline, successful patch replay,
+remaining log findings and deployment boundary.
+
+The follow-up adds execution-time grid-loss tests for Next Trip, reload-entry
+resolution, strict departure readback and disconnect handling (11 native
+departure tests total). Six `test_hacs_catalog_repair.py` tests cover the
+confirmed uninstalled Afvalhulp catalog duplicate, preserving installed entries
+and unrelated metadata. The runtime patch now produces `0.4.0+local.4` from
+the installed Next Trip overlay `0.4.0+local.3`.
+
 `DischargeCommandBoundaryTests` covers delayed watchdog execution after master-off
 and rejects invalid percentages before Modbus register conversion.
 

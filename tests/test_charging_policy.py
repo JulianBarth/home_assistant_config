@@ -1,5 +1,5 @@
 """Household-first car control, Next Trip requests and quantity-aware purchases."""
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 import json
 import unittest
 from types import SimpleNamespace
@@ -195,6 +195,48 @@ class NextTripTests(unittest.TestCase):
         rig.run(SCRIPTS['car_return_to_eco']['sequence'])
         self.assertEqual(rig.states('select.wattpilot_charging_mode'),'Eco')
         self.assertEqual(rig.states('input_boolean.car_cheap_grid_active'),'off')
+
+    def test_grid_loss_during_native_confirmation_cannot_activate_next_trip(self):
+        self.assert_grid_loss_cannot_activate('sensor.car_next_trip_charger_time')
+
+    def test_grid_loss_during_final_switch_write_cannot_activate_next_trip(self):
+        self.assert_grid_loss_cannot_activate('switch.wattpilot_remain_in_eco_mode')
+
+    def assert_grid_loss_cannot_activate(self, after_entity):
+        rig = self.rig()
+
+        class GridLossStates(type(rig.states)):
+            def __setitem__(self, entity, value):
+                super().__setitem__(entity, value)
+                if entity == after_entity:
+                    super().__setitem__('binary_sensor.grid_control_ready', 'off')
+
+        rig.states = GridLossStates(rig.states)
+        rig.env.globals['states'] = rig.states
+        rig.run(SCRIPTS['car_set_next_trip']['sequence'])
+        self.assertNotIn('select.select_option', rig.calls)
+        self.assertEqual(rig.states('select.wattpilot_charging_mode'), 'Eco')
+
+
+class ReconnectWatchdogTests(unittest.TestCase):
+    def watchdog(self, entry_id):
+        rig = TemplateRig()
+        rig.when = datetime.now(timezone.utc)
+        rig.states['select.wattpilot_charging_mode'] = 'unavailable'
+        rig.env.globals['config_entry_id'] = lambda entity: entry_id
+        automation = next(a for a in AUTOMATIONS if a['alias'] == 'Wattpilot Reconnect Watchdog')
+        if rig.condition(automation['condition']):
+            rig.run(automation['action'])
+        return rig
+
+    def test_reload_uses_the_resolved_entry_id(self):
+        rig = self.watchdog('charger-entry')
+        calls = [data for service, data in rig.service_data if service == 'homeassistant.reload_config_entry']
+        self.assertEqual(calls, [{'entry_id': 'charger-entry'}])
+
+    def test_missing_entry_does_not_issue_a_reload(self):
+        rig = self.watchdog(None)
+        self.assertNotIn('homeassistant.reload_config_entry', rig.calls)
 
 
 class Profile:

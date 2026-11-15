@@ -122,6 +122,8 @@ class Rig:
                 elif service == 'homeassistant.update_entity':
                     if step['target']['entity_id'] == 'sensor.percent_max_discharge_rte':
                         self.states['sensor.percent_max_discharge_rte'] = str(self.registers[40365]/100)
+                elif service == 'homeassistant.reload_config_entry':
+                    pass  # Record the request; offline tests never reload HA.
                 elif service == 'notify.battery_log':
                     pass
                 elif service.startswith(('switch.', 'input_boolean.')):

@@ -58,6 +58,12 @@ car_set_next_trip:
     - service: switch.turn_on
       target:
         entity_id: switch.wattpilot_remain_in_eco_mode
+    # Confirmation can take tens of seconds. The outage guard may already
+    # have restored Eco while this request was awaiting the charger.
+    - condition: template
+      value_template: >
+        {{ is_state('binary_sensor.grid_control_ready', 'on')
+           and states('select.wattpilot_charging_mode') in ['Eco', 'Default', 'Next Trip'] }}
     - service: select.select_option
       target:
         entity_id: select.wattpilot_charging_mode
