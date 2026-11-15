@@ -871,19 +871,19 @@ views:
               title: Car Boost Decision Detail
               content: |
                 {% set data = state_attr('sensor.car_boost_energy_budget', 'calculation_data') %}
-                {% if data and data.constraint_floor_wh is defined %}
+                {% if data and data.model_valid %}
                 **Budget:** {{ states('sensor.car_boost_energy_budget') }} Wh &nbsp; | &nbsp;
                 **Floor:** {{ state_attr('sensor.car_boost_energy_budget', 'floor_soc') }}% &nbsp; | &nbsp;
                 **Viable:** {{ states('binary_sensor.car_boost_viable') }}
 
                 **Reason:** {{ data.decision_reason }}
 
-                ### Budget Constraints (minimum wins)
+                ### Household Protection
                 | Constraint | Value |
                 |-----------|-------|
-                | 1 — Battery above floor | {{ data.constraint_floor_wh }} Wh |
-                | 2 — Tonight still covered | {{ data.constraint_overnight_wh }} Wh |
-                | 3 — Sun can refill the loan | {{ data.constraint_solar_wh }} Wh |
+                | Minimum battery floor | {{ data.floor_soc }}% |
+                | Headroom after household needs | {{ data.constraint_bridge_wh }} Wh |
+                | Solar surplus after household use | {{ data.solar_surplus_wh }} Wh |
 
                 ### Inputs
                 | Parameter | Value |
