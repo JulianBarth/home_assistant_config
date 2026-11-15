@@ -101,8 +101,9 @@ duplicating the seasonal arithmetic.
 the largest cumulative deficit to determine the initial storage needed. The
 target is an absolute SOC above the configured reserve. Solar headroom is based
 on net future PV surplus after household demand; it cannot cap the target below
-the energy required *before* sunrise. Existing tariff profitability, percentile,
-manual-control and reserve-recovery behavior continues to select charge actions.
+the energy required *before* sunrise. Since v1.2, a consumption-based published
+tariff plan selects economical purchase quantities and retains the cheaper-slot
+bridge cap. Manual-control and reserve-recovery actions remain independent.
 AC demand is converted to required stored energy, and forecast PV refill is
 reduced by charge losses. Both directional efficiencies default to **0.95**,
 an engineering assumption giving approximately 90% round-trip efficiency,
@@ -136,6 +137,16 @@ protection remain separate. The upper-quartile load and safety margin are risk
 allowances, not calibrated probabilities of household energy sufficiency.
 
 ## Historical evidence
+
+The v1.2 household/car policy, quantity planner, Next Trip controls and verification
+requirements are described in [CHARGING_HOUSEHOLD_POLICY.md](CHARGING_HOUSEHOLD_POLICY.md).
+
+The local 30 October performance review adds recent demand validation and
+actual cycle accounting. Model v1.1 also
+caps discretionary charging at the conservative energy bridge to a verified
+published cheaper tariff, with a minimum 700 Wh buffer and 15-minute ramp
+allowance. It leaves the demand forecast, manual charging and reserve recovery
+unchanged; measured savings from the new cap remain unverified.
 
 Replayed 92 complete 22:00–05:00 nights from July through 17/18 October using
 actual quarter-hour power snapshots. Each prediction sees only its preceding

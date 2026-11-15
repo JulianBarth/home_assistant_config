@@ -10,6 +10,84 @@
 # Values are in 0.01% increments (10000 = 100%)
 # =============================================================================
 
+car_set_next_trip:
+  alias: "Set Next Trip"
+  description: "Send the selected local ready-by time and added energy to the Wattpilot"
+  mode: single
+  sequence:
+    - variables:
+        energy_kwh: "{{ states('input_number.car_next_trip_energy_kwh') | float(0) }}"
+        ready_by: "{{ states('input_datetime.car_next_trip_ready_by') }}"
+        charger_device: "{{ device_id('select.wattpilot_charging_mode') }}"
+        energy_unit: "{{ state_attr('number.wattpilot_next_trip_charging', 'unit_of_measurement') }}"
+    - condition: template
+      value_template: >
+        {{ is_state('binary_sensor.grid_control_ready', 'on')
+           and states('select.wattpilot_charging_mode') in ['Eco', 'Default', 'Next Trip']
+           and 'Next Trip' in (state_attr('select.wattpilot_charging_mode', 'options') or [])
+           and 1 <= energy_kwh | float(0) <= 100
+           and ready_by not in ['unknown', 'unavailable', '']
+           and energy_unit in ['Wh', 'kWh']
+           and charger_device is string and charger_device | length > 0 }}
+    - service: switch.turn_off
+      target:
+        entity_id: switch.wattpilot_boost
+    - service: input_boolean.turn_off
+      target:
+        entity_id:
+          - input_boolean.car_boost_active
+          - input_boolean.car_cheap_grid_active
+    - service: number.set_value
+      target:
+        entity_id: number.wattpilot_next_trip_charging
+      data:
+        value: "{{ energy_kwh | float * (1000 if energy_unit == 'Wh' else 1) }}"
+    - service: wattpilot.set_next_trip
+      data:
+        device_id: "{{ charger_device }}"
+        trigger_time: "{{ ready_by }}"
+    - wait_template: "{{ states('sensor.car_next_trip_charger_time') == ready_by }}"
+      timeout: "00:00:15"
+      continue_on_timeout: false
+    - wait_template: >
+        {% set requested = energy_kwh | float * (1000 if energy_unit == 'Wh' else 1) %}
+        {{ is_number(states('number.wattpilot_next_trip_charging'))
+           and ((states('number.wattpilot_next_trip_charging') | float - requested) | abs) < 0.01 }}
+      timeout: "00:00:15"
+      continue_on_timeout: false
+    - service: switch.turn_on
+      target:
+        entity_id: switch.wattpilot_remain_in_eco_mode
+    - service: select.select_option
+      target:
+        entity_id: select.wattpilot_charging_mode
+      data:
+        option: "Next Trip"
+    - wait_template: "{{ is_state('select.wattpilot_charging_mode', 'Next Trip') }}"
+      timeout: "00:00:15"
+      continue_on_timeout: false
+    - service: notify.battery_log
+      data:
+        message: >
+          {{ dict(schema=3, ts=now().isoformat(), type='car', event='next_trip_set',
+                  ready_by=ready_by, energy_kwh=energy_kwh | float) | to_json }}
+
+car_return_to_eco:
+  alias: "Use Eco charging"
+  description: "Cancel the Next Trip charging mode and return to solar charging"
+  mode: single
+  sequence:
+    - condition: template
+      value_template: "{{ states('select.wattpilot_charging_mode') in ['Eco', 'Default', 'Next Trip'] }}"
+    - service: input_boolean.turn_off
+      target:
+        entity_id: input_boolean.car_cheap_grid_active
+    - service: select.select_option
+      target:
+        entity_id: select.wattpilot_charging_mode
+      data:
+        option: "Eco"
+
 set_regular_charge:
   alias: "Set Regular Charge"
   description: "Restore normal charge/discharge behavior (100% both directions)"
@@ -426,6 +504,8 @@ charge_battery_limit_discharge:
 set_dynamic_discharge_limit:
   alias: "Set Dynamic Discharge Limit"
   description: "Adjust discharge limit based on grid prices and battery SoC"
+  mode: queued
+  max: 2
   sequence:
     # A previously dispatched watchdog must respect current master/data gates.
     - condition: template
@@ -444,7 +524,7 @@ set_dynamic_discharge_limit:
         value: >
           {# Never let corrupt percentages request forced charging or overflow. #}
           {% set percentage = states('sensor.discharge_limit_percentage') | float(default=-1) %}
-          {{ ((percentage if 1 <= percentage <= 100 else 10) * 100) | int }}
+          {{ ((percentage if 1 <= percentage <= 100 else 1) * 100) | int }}
     - service: modbus.write_register
       data:
         hub: fronius1
@@ -454,6 +534,12 @@ set_dynamic_discharge_limit:
     - service: switch.turn_on
       target:
         entity_id: switch.StorCtl_Mod
+    # Read the actual register after the awaited write, rather than relying on
+    # its thirty-second background poll. The coordinator retries from fresh
+    # states on its next bounded reconciliation tick if the value differs.
+    - service: homeassistant.update_entity
+      target:
+        entity_id: sensor.percent_max_discharge_rte
 
 # Shared by manual, automatic and simultaneous car/home-battery charging.
 # The target helper is written synchronously by the coordinator immediately

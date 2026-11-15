@@ -1,0 +1,100 @@
+--- a/services.py
++++ b/services.py
+@@ -51,37 +51,34 @@
+ 
+ 
+ async def async_service_SetNextTrip(hass: HomeAssistant, call: ServiceCall) -> None:
+-    """Service to set the next trip timestamp"""
+-    try:
+-        device_id = call.data.get(CONF_DEVICE_ID, None)
+-        trigger_time = call.data.get(CONF_TRIGGER_TIME, None)
+-        if device_id is None:
+-            _LOGGER.error("%s - async_service_SetNextTrip: %s is a required parameter", DOMAIN, CONF_DEVICE_ID)
+-            return None
+-        elif trigger_time is None: 
+-            _LOGGER.error("%s - async_service_SetNextTrip: %s is a required parameter", DOMAIN, CONF_TRIGGER_TIME)
+-            return None
+-
+-        _LOGGER.debug("%s - async_service_SetNextTrip: get charger for device_id: %s", DOMAIN, device_id)
+-        charger = await async_GetChargerFromDeviceID(hass, device_id)
+-        if charger is None:
+-            _LOGGER.error("%s - async_service_SetNextTrip: unable to get charger for: %s", DOMAIN, CONF_DEVICE_ID)
+-            return None
+-
+-        _LOGGER.debug("%s - async_service_SetNextTrip: trigger time: %s", DOMAIN, trigger_time)
+-        timestamp = int(time.mktime(datetime.datetime.strptime("1970-01-01 "+trigger_time, "%Y-%m-%d %H:%M:%S").timetuple()))
+-
+-        _LOGGER.debug("%s - async_service_SetNextTrip: validate daylight saving", DOMAIN)
+-        tds = await async_GetChargerProp(charger,'tds')
+-        if int(tds) == 1:
+-            _LOGGER.debug("%s - async_service_SetNextTrip: apply daylight saving time", DOMAIN)
+-            timestamp = timestamp + 3600
+-
+-        _LOGGER.debug("%s - async_service_SetNextTrip: set nexttrip timesamp %s for charger: %s", DOMAIN, timestamp, charger.name)
+-        await async_SetChargerProp(charger,'ftt',timestamp)
+-
+-    except Exception as e:
+-        _LOGGER.error("%s - async_service_SetNextTrip: %s failed: %s (%s.%s)", DOMAIN, call, str(e), e.__class__.__module__, type(e).__name__)
++    """Set charger-local seconds since midnight and verify property readback.
++
++    ftt is a local wall-clock duration, not a Unix timestamp. The charger applies
++    its own timezone and automatic DST rules; tds=1 selects a rule, not whether
++    summer time is active today. Never add an unconditional hour.
++    """
++    device_id = call.data.get(CONF_DEVICE_ID)
++    trigger_time = call.data.get(CONF_TRIGGER_TIME)
++    if not device_id or trigger_time is None:
++        raise ValueError("A charger and ready-by time are required")
++    parsed = datetime.datetime.strptime(str(trigger_time), "%H:%M:%S").time()
++    seconds = parsed.hour * 3600 + parsed.minute * 60 + parsed.second
++    charger = await async_GetChargerFromDeviceID(hass, device_id)
++    if charger is None:
++        raise ValueError("The selected Wattpilot is unavailable")
++    if not await async_SetChargerProp(charger, 'ftt', seconds):
++        raise RuntimeError("The Wattpilot departure time could not be sent")
++    for _ in range(40):
++        observed = await async_GetChargerProp(charger, 'ftt')
++        if observed is not None and int(observed) == seconds:
++            hass.bus.async_fire('wattpilot_next_trip_applied', {
++                'device_id': device_id,
++                'local_time': parsed.isoformat(),
++                'seconds': seconds,
++            })
++            return
++        await asyncio.sleep(.25)
++    raise TimeoutError("The Wattpilot did not confirm the requested departure time")
+ 
+ 
+ async def async_service_SetGoECloud(hass: HomeAssistant, call: ServiceCall) -> None:
+--- a/manifest.json
++++ b/manifest.json
+@@ -1,12 +1,25 @@
+ {
+   "domain": "wattpilot",
+   "name": "Fronius Wattpilot",
+-  "codeowners": ["@mk-maddin"],
++  "codeowners": [
++    "@mk-maddin"
++  ],
+   "config_flow": true,
+-  "dependencies": ["sensor","switch","select","number","button","diagnostics"],
++  "dependencies": [
++    "sensor",
++    "switch",
++    "select",
++    "number",
++    "button",
++    "diagnostics"
++  ],
+   "documentation": "https://github.com/mk-maddin/wattpilot-HA",
+   "iot_class": "local_polling",
+   "issue_tracker": "https://github.com/mk-maddin/wattpilot-HA/issues",
+-  "requirements": ["wattpilot>=0.2", "importlib_metadata>=4.0.0", "aiofiles>=23.2.1"],
+-  "version": "0.4.0+local.2"
++  "requirements": [
++    "wattpilot>=0.2",
++    "importlib_metadata>=4.0.0",
++    "aiofiles>=23.2.1"
++  ],
++  "version": "0.4.0+local.3"
+ }

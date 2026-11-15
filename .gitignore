@@ -3,6 +3,7 @@
 
 # Do not ignore these directories
 !.gitignore
+!.gitattributes
 !*.yaml
 !*.md
 !*.txt
@@ -55,6 +56,12 @@ diagnostics/
 !tools/seasonal_model.py
 !tools/backtest_seasonal_model.py
 !tests/test_seasonal_model.py
+!tools/assess_battery_performance.py
+!tests/test_battery_assessment.py
+!tests/test_price_bridge.py
+!tests/test_charging_policy.py
+!tools/test_wattpilot_next_trip.py
+!tools/wattpilot-next-trip.patch
 
 # Ortsnetz: reviewed source only. Runtime configuration and logs stay private.
 !custom_components/

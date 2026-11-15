@@ -19,7 +19,7 @@ ZONE = ZoneInfo('Europe/Berlin')
 UTC = timezone.utc
 LATITUDE = 48 + 29 / 60 + 34 / 3600
 LONGITUDE = 9 + 12 / 60 + 45 / 3600
-VERSION = 'reutlingen-v1'
+VERSION = 'reutlingen-v1.2'
 STEP = timedelta(minutes=15)
 
 
@@ -263,6 +263,68 @@ def deficit(demand, pv, start, end, risk=False, charge_efficiency=1, discharge_e
     return peak
 
 
+def price_bridge(settings, demand, pv, when, capacity, reserve, margin,
+                 charge_efficiency, discharge_efficiency):
+    """Limit buying now to the storage needed until a published cheaper slot.
+
+    This only caps the existing target; it never schedules a hardware action.
+    Missing/conflicting/gapped tariffs leave the existing policy unchanged.
+    Work in UTC so both occurrences of a clock-change hour stay distinct.
+    """
+    result = dict(price_bridge_target=100, next_cheaper_at=None,
+                  price_bridge_status='tariffs_unavailable')
+    rows = settings.get('prices')
+    if not isinstance(rows, list):
+        return result
+    prices, conflicts = {}, set()
+    for row in rows[:300]:
+        try:
+            start = instant(row['startsAt'])
+            price = number(row['total'], None, -5, 5)
+            if (price is None or isinstance(row['total'], bool)
+                    or start.minute % 15 or start.second or start.microsecond):
+                continue
+            if start in prices and prices[start] != price:
+                conflicts.add(start)
+            prices[start] = price
+        except (KeyError, TypeError, ValueError):
+            continue
+    for start in conflicts:
+        prices.pop(start, None)
+    slot = datetime.fromtimestamp(int(when.timestamp()) // 900 * 900, UTC)
+    if slot not in prices:
+        return result
+    current = prices[slot]
+    result.update(price_bridge_price=current, price_bridge_status='no_cheaper_slot')
+    # Keep the explicit negative-price fill policy. Ignore tiny tariff noise;
+    # a 0.5 ct/kWh reduction is sufficient to reconsider the charging window.
+    if current < 0:
+        result['price_bridge_status'] = 'negative_price'
+        return result
+    cursor = slot + STEP
+    while cursor < when + timedelta(hours=24):
+        if cursor not in prices:
+            result['price_bridge_status'] = 'tariff_gap'
+            return result
+        if prices[cursor] <= current - .005 + 1e-9:
+            # A full quarter hour after the cheaper slot starts covers polling
+            # and charging ramp-up. The buffer is storage-side Wh, independent
+            # of a zero surplus-discharge margin configured by the user.
+            end = cursor + STEP
+            required = deficit(demand, pv, when, end, True,
+                               charge_efficiency, discharge_efficiency)
+            result.update(
+                price_bridge_target=min(100, math.ceil(reserve +
+                    (required + max(700, margin)) / capacity * 100)),
+                next_cheaper_at=cursor.astimezone(ZONE).isoformat(),
+                next_cheaper_price_ct=round(prices[cursor] * 100, 3),
+                price_bridge_required_wh=round(required),
+                price_bridge_status='cheaper_slot_bridge')
+            return result
+        cursor += STEP
+    return result
+
+
 def safe_loan(demand, pv, start, end, initial, capacity, minimum, upper, charge_efficiency, discharge_efficiency):
     """Cap a storage-side loan using a finite-capacity forecast trajectory."""
     changes = []
@@ -297,6 +359,93 @@ def safe_loan(demand, pv, start, end, initial, capacity, minimum, upper, charge_
     return low
 
 
+def economic_charge_plan(settings, demand, pv, when, capacity, reserve, soc,
+                         charge_efficiency, discharge_efficiency):
+    """Finite-horizon household dispatch, with 50 Wh storage increments.
+
+    Buying is valued against actual forecast household deficits, not a single
+    future peak. Existing stored energy, chronological PV, capacity, power,
+    efficiencies, wear and a small uncertainty margin compete with future grid
+    purchases. Battery export is prohibited. Unused terminal storage has no
+    speculative value; the configured reserve is outside the dispatchable pool.
+    Only a contiguous published tariff horizon is used, capped at 24 hours.
+    """
+    result = dict(economic_status='tariffs_unavailable', economic_target_soc=reserve,
+                  economic_charge_now_wh=0, economic_profitable=False,
+                  economic_horizon_hours=0)
+    prices, conflicts = {}, set()
+    rows = settings.get('prices')
+    for row in (rows if isinstance(rows, list) else [])[:300]:
+        try:
+            t = instant(row['startsAt'])
+            price = number(row['total'], None, -5, 5)
+            if price is None or isinstance(row['total'], bool) or t.minute % 15 or t.second or t.microsecond:
+                continue
+            if t in prices and prices[t] != price:
+                conflicts.add(t)
+            prices[t] = price
+        except (KeyError, TypeError, ValueError):
+            continue
+    for t in conflicts:
+        prices.pop(t, None)
+    cursor, slots = when, []
+    while cursor < when + timedelta(hours=24):
+        slot = datetime.fromtimestamp(int(cursor.timestamp()) // 900 * 900, UTC)
+        if slot not in prices:
+            break
+        stop = min(slot + STEP, when + timedelta(hours=24))
+        load = demand.energy(cursor, stop) - pv.energy(cursor, stop)
+        slots.append((load, prices[slot], (stop-cursor).total_seconds()/3600))
+        cursor = stop
+    horizon = (cursor-when).total_seconds()/3600
+    result['economic_horizon_hours'] = round(horizon, 3)
+    if horizon < 1:
+        result['economic_status'] = 'insufficient_tariff_horizon'
+        return result
+    quantum = 50.0
+    levels = int(capacity*(1-reserve/100)/quantum)
+    initial = max(0, min(levels, int((soc-reserve)/100*capacity/quantum)))
+    charge_w = number(settings.get('max_charge_power_w'), 6000, 100, 20000)
+    discharge_w = number(settings.get('max_discharge_power_w'), 6000, 100, 20000)
+    wear = number(settings.get('wear_cost_ct'), 2, 0, 20)/100
+    margin = number(settings.get('minimum_margin_ct'), .5, 0, 10)/100
+    export = number(settings.get('export_value_ct'), 0, 0, 100)/100
+    future = [0.0]*(levels+1)
+    first_delta = 0
+    for index in range(len(slots)-1, -1, -1):
+        load, tariff, hours = slots[index]
+        up = int(charge_w*hours*charge_efficiency/quantum)
+        down = int(min(discharge_w*hours, max(0, load))/discharge_efficiency/quantum)
+        costs = [math.inf]*(levels+1)
+        for stored in range(levels+1):
+            best_delta = 0
+            for delta in range(-min(stored, down), min(levels-stored, up)+1):
+                ac_charge = delta*quantum/charge_efficiency if delta >= 0 else 0
+                delivered = -delta*quantum*discharge_efficiency if delta < 0 else 0
+                grid = load+ac_charge-delivered
+                purchased_for_storage = max(0, grid-max(0, load))
+                cost = (max(0, grid)*tariff - max(0, -grid)*export
+                        + ac_charge*wear + purchased_for_storage*margin)/1000
+                cost += future[stored+delta]
+                if cost < costs[stored]-1e-10:
+                    costs[stored], best_delta = cost, delta
+            if index == 0 and stored == initial:
+                first_delta = best_delta
+        future = costs
+    charge = max(0, first_delta)*quantum
+    grid_charge = max(0, slots[0][0]+charge/charge_efficiency-max(0, slots[0][0]))
+    result.update(economic_status='optimized_published_horizon',
+                  economic_current_price_ct=round(slots[0][1]*100, 4),
+                  economic_profitable=grid_charge > 1,
+                  economic_charge_now_wh=round(grid_charge),
+                  economic_target_soc=min(100, math.ceil(reserve+(initial*quantum+charge)/capacity*100)),
+                  economic_forecast_household_kwh=round(demand.energy(when, cursor)/1000, 3),
+                  economic_modeled_grid_cost_eur=round(future[initial], 4),
+                  economic_minimum_margin_ct=margin*100,
+                  economic_wear_cost_ct=wear*100)
+    return result
+
+
 def build_model(settings, records=()):
     when = instant(settings['when'])
     local = when.astimezone(ZONE)
@@ -304,7 +453,7 @@ def build_model(settings, records=()):
     capacity = number(settings.get('capacity_wh'), 10000, 1000, 50000)
     reserve = number(settings.get('reserve_soc'), 15, 1, 100)
     soc = number(settings.get('soc'), 0, 0, 100)
-    margin = number(settings.get('safety_margin_wh'), 700, 0, 10000)
+    margin = max(700, number(settings.get('safety_margin_wh'), 700, 0, 10000))
     floor = number(settings.get('car_floor_soc'), max(40, reserve), reserve, 100)
     # Engineering assumptions consistent with ~90% round-trip efficiency;
     # these are not estimates fitted from the household logs.
@@ -370,6 +519,10 @@ def build_model(settings, records=()):
         'max_grid_target': min(100, max_grid), 'calculated_target': target,
         'current_stored_wh': max(0, (soc - reserve) / 100 * capacity),
     }
+    battery.update(price_bridge(settings, demand, pv, when, capacity, reserve,
+                                margin, charge_eff, discharge_eff))
+    battery.update(economic_charge_plan(settings, demand, pv, when, capacity,
+                                       reserve, soc, charge_eff, discharge_eff))
     return {
         'version': VERSION, 'generated_at': when.isoformat(), 'inputs_ready': 0 < soc <= 100,
         'location': 'Reutlingen', 'latitude': LATITUDE, 'longitude': LONGITUDE,

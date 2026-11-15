@@ -61,6 +61,7 @@ class Rig:
                                 now=lambda: datetime.now(timezone.utc))
         self.registers = {40365: -8000, 40366: 10000}
         self.calls = []
+        self.service_data = []
 
     def render(self, value):
         return self.env.from_string(value).render().strip() if isinstance(value, str) else value
@@ -83,12 +84,24 @@ class Rig:
             if 'condition' in step:
                 if not self.condition(step):
                     return
+            elif 'variables' in step:
+                for key, value in step['variables'].items():
+                    self.env.globals[key] = self.render(value)
+            elif 'wait_template' in step:
+                if not self.truth(self.render(step['wait_template'])):
+                    raise TimeoutError('Expected readback was not acknowledged')
+            elif 'if' in step:
+                self.run(step.get('then', []) if self.condition(step['if']) else step.get('else', []))
+            elif 'event' in step:
+                self.calls.append('event.'+step['event'])
             elif 'choose' in step:
                 branch = next((b['sequence'] for b in step['choose'] if self.condition(b['conditions'])), step.get('default', []))
                 self.run(branch)
             else:
                 service = self.render(step.get('service', step.get('action')))
                 self.calls.append(service)
+                data = {key: self.render(value) for key,value in step.get('data', {}).items()}
+                self.service_data.append((service, data))
                 if service.startswith('script.'):
                     # Async dispatch would invalidate the write-order guarantees.
                     assert service != 'script.turn_on', 'Battery control must await its hardware writes'
@@ -100,6 +113,17 @@ class Rig:
                     assert -self.registers[40366] <= self.registers[40365], f'Inverted power window: {self.registers}'
                 elif service == 'input_number.set_value':
                     self.states[step['target']['entity_id']] = str(self.render(step['data']['value']))
+                elif service in ('number.set_value', 'input_datetime.set_datetime', 'select.select_option'):
+                    value = next(data[key] for key in ('value', 'time', 'option') if key in data)
+                    self.states[step['target']['entity_id']] = str(value)
+                elif service == 'wattpilot.set_next_trip':
+                    self.next_trip_time = data['trigger_time']
+                    self.states['sensor.car_next_trip_charger_time'] = self.next_trip_time
+                elif service == 'homeassistant.update_entity':
+                    if step['target']['entity_id'] == 'sensor.percent_max_discharge_rte':
+                        self.states['sensor.percent_max_discharge_rte'] = str(self.registers[40365]/100)
+                elif service == 'notify.battery_log':
+                    pass
                 elif service.startswith(('switch.', 'input_boolean.')):
                     entities = step['target']['entity_id']
                     for entity in entities if isinstance(entities, list) else [entities]:

@@ -1,5 +1,16 @@
 # Car Smart Charging — Solar-Backed Boost & Cheap Grid Windows
 
+**Current policy, 15 November 2026:** see
+[Household-first charging and Next Trip](CHARGING_HOUSEHOLD_POLICY.md).
+Default/Next Trip protection now arms before charging power arrives; Eco also
+uses the household discharge limit and remaining forecast-based loan budget.
+Native autonomous battery discharge is disabled under smart control. Next Trip
+has local ready-by time and kWh controls on Overview and Charging.
+
+The design and incident history below explain the earlier implementation.
+Current budgeting uses the annual half-hour PV/demand model, a minimum 700 Wh
+household buffer, and a start window ending one hour before local sunset.
+
 Improved car (Cupra Born @ Fronius Wattpilot) charging algorithm layered on top of
 the existing battery optimization. Two independent mechanisms, coordinated by the
 `Car Smart Charging Coordinator` automation. **Cheap-grid takes precedence over boost.**
@@ -8,7 +19,7 @@ the existing battery optimization. Two independent mechanisms, coordinated by th
 
 **Problem:** In Eco mode the Wattpilot only charges from live PV surplus. On a
 morning with a strong forecast the car sits idle for hours even though the home
-battery holds energy that the coming sun is guaranteed to replace.
+battery holds energy that a conservative forecast indicates can be replaced.
 
 **Solution:** When the forecast shows today's remaining solar will refill whatever
 we lend, the Wattpilot's **native Boost** is enabled (`switch.wattpilot_boost`).
@@ -59,9 +70,9 @@ with all intermediate values and a `decision_reason` lives in the sensor's
 - battery not busy (no charging/hold/manual flags), inverter data valid, SoC ≥ floor + 3 %
 - not suppressed (see watchdog)
 
-During boost the charger stays in Eco, so `binary_sensor.car_charging_stable`
-stays **off** and the battery car-protection (discharge clamp) does not engage —
-the battery is intentionally free to discharge into the car.
+During boost the charger stays in Eco. Since November 2026, car protection is
+active while it draws power and its additional battery allowance is bounded by
+the remaining household-safe loan budget.
 
 ### Stop conditions
 

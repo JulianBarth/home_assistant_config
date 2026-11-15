@@ -145,7 +145,7 @@ class AdaptiveDemandTests(unittest.TestCase):
                            'sensor.wattpilot_charging_power': '0'})
         rig.env.globals['trigger'] = SimpleNamespace(id='periodic')
         logger = next(a for a in AUTOMATIONS if a.get('description') == 'Logs full algorithm state as JSON for offline analysis')
-        record = json.loads(rig.render(logger['action'][0]['data']['message']))
+        record = json.loads(rig.render(next(a['data']['message'] for a in logger['action'] if a.get('service') == 'notify.battery_log')))
         self.assertTrue(record['inverter']['power_valid'])
         self.assertFalse(record['inverter']['balcony_valid'])
 
@@ -350,7 +350,7 @@ class AnnualControlTests(unittest.TestCase):
     def test_new_log_keeps_raw_balcony_validity_instead_of_wrapper_zero(self):
         rig = TemplateRig()
         logger = next(a for a in AUTOMATIONS if a.get('id') == 'battery_algorithm_logging' or a.get('description') == 'Logs full algorithm state as JSON for offline analysis')
-        message = logger['action'][0]['data']['message']
+        message = next(a['data']['message'] for a in logger['action'] if a.get('service') == 'notify.battery_log')
         rig.env.globals['trigger'] = SimpleNamespace(id='periodic')
         rig.attrs[('sensor.battery_optimization_data', 'calculation_data')] = ast.literal_eval(
             rig.render(SENSORS['Battery Optimization Data']['attributes']['calculation_data']))

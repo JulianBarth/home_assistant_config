@@ -432,12 +432,12 @@ class DischargeFallbackTests(unittest.TestCase):
         return float(rig.render(SENSORS['Discharge Limit Percentage']['state']))
 
     def test_import_fallback_subtracts_car_load(self):
-        # Total load 4 kW; 3 kW car leaves 1 kW house (+15% margin).
-        self.assertEqual(self.limit(grid=3000, ac=1000, wallbox=3000), 11.5)
+        # Total load 4 kW; 3 kW car leaves 1 kW house (+5% measurement margin).
+        self.assertEqual(self.limit(grid=3000, ac=1000, wallbox=3000), 10.5)
 
     def test_smoothed_reading_takes_precedence_over_noisy_power_snapshot(self):
         self.assertEqual(self.limit(grid=9000, ac=1000, wallbox=3000,
-                                    smoothed='1000'), 11.5)
+                                    smoothed='1000'), 10.5)
 
     def test_limit_is_clamped_for_zero_and_extreme_house_load(self):
         for house, expected in [('0', 1), ('20000', 100)]:
@@ -447,11 +447,11 @@ class DischargeFallbackTests(unittest.TestCase):
 
     def test_export_fallback_counts_only_actual_house_demand(self):
         # 6 kW inverter = 2 kW export + 3 kW car + 1 kW house.
-        self.assertEqual(self.limit(grid=-2000, ac=6000, wallbox=3000), 11.5)
+        self.assertEqual(self.limit(grid=-2000, ac=6000, wallbox=3000), 10.5)
 
     def test_fallback_includes_balcony_ac_generation(self):
         self.assertEqual(self.limit(grid=-2200, ac=6000, wallbox=3000,
-                                    balcony=200), 11.5)
+                                    balcony=200), 10.5)
 
 
 class DischargeCommandBoundaryTests(unittest.TestCase):
@@ -473,7 +473,7 @@ class DischargeCommandBoundaryTests(unittest.TestCase):
                 rig.registers = {40365: 10000, 40366: 10000}
                 rig.states['sensor.discharge_limit_percentage'] = value
                 rig.run(SCRIPTS['set_dynamic_discharge_limit']['sequence'])
-                self.assertEqual(rig.registers, {40365: 1000, 40366: 10000})
+                self.assertEqual(rig.registers, {40365: 100, 40366: 10000})
 
     def test_valid_discharge_percentage_boundaries_are_preserved(self):
         for value, expected in [('1', 100), ('11.5', 1150), ('100', 10000)]:

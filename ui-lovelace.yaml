@@ -134,6 +134,100 @@ views:
             grid_options:
               columns: full
               rows: auto
+          - &next_trip_controls
+            type: vertical-stack
+            grid_options:
+              columns: full
+              rows: auto
+            cards:
+              - type: entities
+                title: Next Trip
+                show_header_toggle: false
+                entities:
+                  - entity: input_datetime.car_next_trip_ready_by
+                    name: Ready by
+                  - entity: input_number.car_next_trip_energy_kwh
+                    name: Energy to add
+              - type: grid
+                columns: 4
+                square: false
+                cards:
+                  - type: button
+                    name: 5 kWh
+                    icon: mdi:battery-20
+                    tap_action:
+                      action: perform-action
+                      perform_action: input_number.set_value
+                      target:
+                        entity_id: input_number.car_next_trip_energy_kwh
+                      data:
+                        value: 5
+                  - type: button
+                    name: 10 kWh
+                    icon: mdi:battery-40
+                    tap_action:
+                      action: perform-action
+                      perform_action: input_number.set_value
+                      target:
+                        entity_id: input_number.car_next_trip_energy_kwh
+                      data:
+                        value: 10
+                  - type: button
+                    name: 20 kWh
+                    icon: mdi:battery-60
+                    tap_action:
+                      action: perform-action
+                      perform_action: input_number.set_value
+                      target:
+                        entity_id: input_number.car_next_trip_energy_kwh
+                      data:
+                        value: 20
+                  - type: button
+                    name: 30 kWh
+                    icon: mdi:battery-80
+                    tap_action:
+                      action: perform-action
+                      perform_action: input_number.set_value
+                      target:
+                        entity_id: input_number.car_next_trip_energy_kwh
+                      data:
+                        value: 30
+              - type: markdown
+                content: >-
+                  {% set ready = states('input_datetime.car_next_trip_ready_by') %}
+                  {% set amount = states('input_number.car_next_trip_energy_kwh') %}
+                  {% if ready not in ['unknown', 'unavailable'] and is_number(amount) %}
+                  {% set deadline = today_at(ready) %}
+                  {% set tomorrow = deadline <= now() %}
+                  Add **{{ amount | float | round(0) }} kWh** by
+                  **{{ 'tomorrow' if tomorrow else 'today' }} {{ ready[:5] }}**.
+
+                  Energy added to the car, rather than a final battery percentage.
+                  {% else %}
+                  Choose a ready-by time and the energy to add.
+                  {% endif %}
+
+                  Charger mode: **{{ states('select.wattpilot_charging_mode') }}**.
+                  {% set confirmed = states('sensor.car_next_trip_charger_time') %}
+                  {% if confirmed not in ['unknown', 'unavailable'] %}
+                  Last confirmed ready-by time: **{{ confirmed[:5] }}**.
+                  {% endif %}
+              - type: grid
+                columns: 2
+                square: false
+                cards:
+                  - type: button
+                    name: Set Next Trip
+                    icon: mdi:car-clock
+                    tap_action:
+                      action: perform-action
+                      perform_action: script.car_set_next_trip
+                  - type: button
+                    name: Use Eco
+                    icon: mdi:solar-power
+                    tap_action:
+                      action: perform-action
+                      perform_action: script.car_return_to_eco
           - type: button
             name: Charging details
             icon: mdi:lightning-bolt
@@ -540,6 +634,7 @@ views:
       - type: grid
         column_span: 1
         cards:
+          - *next_trip_controls
           - type: entities
             title: Wallbox & Car
             show_header_toggle: false

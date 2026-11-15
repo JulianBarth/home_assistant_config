@@ -1,6 +1,15 @@
 # Running the project tests
 
-From the project root, create an isolated environment and install the two
+`test_charging_policy.py` exercises household-first Default/Next Trip and Eco
+protection, execution ordering, native request units and confirmations, and
+quantity-aware economic dispatch. `tools/test_wattpilot_next_trip.py` checks
+the installed departure-time service overlay, including DST and failed readback:
+
+```sh
+python3 tools/test_wattpilot_next_trip.py /path/to/custom_components/wattpilot
+```
+
+From the project root, create an isolated environment and install the
 dependencies pinned in `requirements.txt`:
 
 ```sh
@@ -54,7 +63,9 @@ The separate Wattpilot helper tests run against an extracted installation:
 python3 tools/test_wattpilot_connection.py /path/to/custom_components/wattpilot
 ```
 
-All **11 connection tests** pass against the repaired helper. The source patch
+All **22 connection/initialization tests** pass against the repaired v0.4.0
+build, covering new clients, existing-client reconnects and initialization reset
+on a fresh hello. The source patch
 is `tools/wattpilot-connection-repair.patch`; see `WATTPILOT_REPAIR.md` for the
 installation baseline and application instructions.
 
@@ -73,3 +84,8 @@ use EUR/kWh and Cent/kWh and are compared after conversion.
 `DiagnosticReloadTests` reproduces the two live errors caused by missing entity
 check attributes during reload, verifies an unavailable-data message instead of
 an exception or false all-clear, and retains normal healthy/problem reports.
+
+`test_price_bridge.py` covers conservative charging caps until published cheaper
+tariffs, gaps/conflicts, negative prices, the repeated DST hour and production
+payload/target wiring. `test_battery_assessment.py` checks corrected-accounting
+selection, cycle deduplication, invalid telemetry and timestamp boundaries.
