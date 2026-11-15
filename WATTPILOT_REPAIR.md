@@ -193,3 +193,21 @@ The configuration YAML and existing entity IDs were preserved. The maintenance
 files changed in this repository are this document, `tests/README.md`,
 `tools/test_wattpilot_connection.py` and `tools/wattpilot-connection-repair.patch`.
 No commit or push was requested or performed.
+
+## Runtime follow-up — 15 November 2026
+
+The current deployed overlay is **0.4.0+local.4**. After applying the v0.4.0
+connection repair and the Next Trip overlay (`0.4.0+local.3`), apply
+`tools/wattpilot-runtime-repair.patch` from the component directory with `-p1`.
+It corrects firmware announcement parsing, moves diagnostic metadata reads off
+the event loop, uses the current device-registry API, and strengthens departure
+confirmation against malformed readback and disconnects. It preserves the
+earlier connection lifecycle repairs.
+
+Offline validation covers 22 connection tests, 11 departure tests and nine
+runtime tests. The associated charging script rechecks grid permission before
+selecting Next Trip; the reconnect watchdog now supplies an explicit entry ID.
+See [`BUGFIX_DEPLOYMENT_2026-11-15.md`](BUGFIX_DEPLOYMENT_2026-11-15.md) for
+commits, source hashes, live verification and rollback material. Future HACS
+updates can replace these local source overlays; compare and retest the repairs
+before upgrading.

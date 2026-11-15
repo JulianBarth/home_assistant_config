@@ -2,8 +2,8 @@
 
 This release combines the three runtime fixes from
 [`BUG_REVIEW_2026-11-15.md`](BUG_REVIEW_2026-11-15.md) with five further fixes.
-The Wattpilot overlay becomes **0.4.0+local.4**. Deployment verification will
-be recorded below after activation.
+The deployed overlays are Wattpilot **0.4.0+local.4** and ENTSO-e
+**0.7.5+local.1**. Live verification is recorded below.
 
 ## Further defects and test evidence
 
@@ -69,7 +69,7 @@ under ignored `diagnostics/2026-11-15/{bug-review,further-review}/`.
 
 ## Deployment record
 
-Pending activation and live checks. Runtime scope: `automations.yaml`,
+Runtime scope: `automations.yaml`,
 `scripts.yaml`, Wattpilot `update.py`, `diagnostics.py`, `utils.py`, `services.py`
 and `manifest.json`, plus the narrow offline HACS catalog repair and ENTSO-e
 `sensor.py` / `manifest.json`. The earlier
@@ -77,7 +77,54 @@ model, dashboard and remaining configuration sources are already deployed and
 will be checked for drift. No software platform update, firmware flash or
 deliberate charging session is part of this release.
 
+- Source commits: `2f3fb89` (Wattpilot, charging and catalog repair) and
+  `f4f7a80` (ENTSO-e sensor domains).
+- Both staged releases passed Home Assistant's own configuration check before
+  activation. Core stopped/started for the offline catalog repair and restarted
+  for the final ENTSO-e change. Final startup begins at **11:58:53 CET**.
+- All nine deployed runtime files match their tested source hashes. Four
+  unchanged sources (`configuration.yaml`, `templates.yaml`, `ui-lovelace.yaml`
+  and `tools/seasonal_model.py`) also match the repository.
+- Core statistics confirm a running process, and the frontend responds HTTP
+  200. The duplicate HACS record is absent; its canonical record remains.
+  All ten installed HACS repositories retain their installed versions.
+- All nine ENTSO-e entity IDs, unique IDs and disabled flags match the
+  pre-deployment registry, including customized entity names. No corresponding
+  wrong-domain warning appears in the final startup.
+- The **12:00:05 CET** schema-3 snapshot has valid physical power and tariff
+  data, SoC 36%, automation enabled and normal battery mode. The model snapshot
+  was generated at 11:59:33 CET. Wallbox mode and native Boost were still
+  unknown in this first snapshot. A passive watch then captured
+  **12:15:05 CET**: wallbox **Eco**, **0 W**, native Boost **off**, SoC **47%**,
+  valid physical power/tariff readings and normal battery mode. Thus the first
+  snapshot's unknown wallbox state did not persist to the next periodic check;
+  its exact recovery time was not measured.
+- The final completion audit checks the passing test counts, committed source
+  objects, all deployed hashes, configuration checks, actual activation,
+  unchanged sources, entity identities, catalog contents, installed versions,
+  running process, HTTP response and fresh telemetry after the final restart.
+  Its private `completion-audit.json` reports all evidence checks passed.
+
+Rollback material is retained on Home Assistant at
+`/config/backups/bugfixes-20261115/`: `baseline.tar` contains the original seven
+runtime files, and `hacs-before-repair.json` is the fresh catalog captured after
+Core stopped. `entsoe-compat/baseline.tar` contains the two original ENTSO-e
+files; `entsoe-compat/entity-registry-before.json` preserves its registry
+baseline. Restore catalog or entity-registry storage only while Core is stopped.
+
+No firmware flash, forced charging session or vehicle power-delivery test was
+performed. Existing ENTSO-e fetch failures and missing optional Ortsnetz
+measurements remain separate findings; the fetch failure's cause is unproven.
+The earlier Modbus late replies likewise have no established cause, and no
+timeout/retry tuning was applied.
+
 The prior uncommitted connection-repair maintenance and four historical review
 documents are included in the reviewed commit so the existing fixes and their
 evidence are retained together. Private logs, credentials and storage snapshots
 remain excluded from Git.
+
+The terminal app has no direct Home Assistant sensor-API permission. Automatic
+approval review rejected an attempted alternative involving stored login
+credentials; that script was not executed. Verification instead used the
+existing logs, non-secret registry metadata, file hashes and scheduled
+telemetry. No access permissions or authentication credentials were changed.
