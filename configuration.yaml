@@ -54,6 +54,10 @@ input_boolean:
     icon: mdi:state-machine
   manual_battery_charge:
     name: Manual Battery Charge
+  manual_battery_discharge_limit:
+    name: Manual Battery Discharge Limit
+    initial: false
+    icon: mdi:battery-lock
 
   # Car smart charging (solar-backed boost + cheap grid windows)
   car_smart_charging_on:

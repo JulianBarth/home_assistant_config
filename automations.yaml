@@ -39,6 +39,7 @@
     - platform: state
       entity_id:
         - input_boolean.manual_battery_charge
+        - input_boolean.manual_battery_discharge_limit
         - input_boolean.battery_automation_on
         - input_number.manual_charge_target_soc
         - input_number.battery_hold_threshold
@@ -88,6 +89,7 @@
                 entity_id:
                   - input_boolean.battery_no_discharging_active
                   - input_boolean.manual_battery_charge
+                  - input_boolean.manual_battery_discharge_limit
             - choose:
                 - conditions:
                     - condition: template
@@ -123,6 +125,9 @@
             - service: input_boolean.turn_off
               target:
                 entity_id: input_boolean.battery_no_discharging_active
+            - service: input_boolean.turn_off
+              target:
+                entity_id: input_boolean.manual_battery_discharge_limit
             - service: input_number.set_value
               target:
                 entity_id: input_number.battery_target_soc
@@ -177,6 +182,9 @@
             - condition: state
               entity_id: sensor.battery_control_mode
               state: "manual_charging"
+            - condition: state
+              entity_id: input_boolean.manual_battery_charge
+              state: "on"
           sequence:
             - service: input_number.set_value
               target:
@@ -249,6 +257,12 @@
                 - service: input_boolean.turn_on
                   target:
                     entity_id: input_boolean.battery_no_discharging_active
+            - conditions:
+                - condition: state
+                  entity_id: input_boolean.manual_battery_discharge_limit
+                  state: "on"
+              sequence:
+                - service: script.apply_manual_discharge_limit
           # Fully release — no car, no charging needed
           default:
             # The binary sensor itself retains protection through short pauses.
@@ -1525,6 +1539,57 @@
     - service: homeassistant.reload_config_entry
       data:
         entry_id: "{{ config_entry_id('select.wattpilot_charging_mode') }}"
+  mode: single
+  max_exceeded: silent
+
+- alias: "Log Wattpilot Outage and Recovery"
+  description: "Measure wallbox telemetry outages alongside the existing reload-attempt events"
+  trigger:
+    - platform: state
+      entity_id:
+        - select.wattpilot_charging_mode
+        - sensor.wattpilot_charging_power
+      to: ["unknown", "unavailable"]
+    - platform: homeassistant
+      event: start
+  condition:
+    - condition: template
+      value_template: >
+        {{ states('select.wattpilot_charging_mode') not in ['Eco', 'Default', 'Next Trip']
+           or not is_number(states('sensor.wattpilot_charging_power')) }}
+  action:
+    - variables:
+        outage_started: "{{ now().isoformat() }}"
+        last_charging_power: >
+          {% set previous = trigger.from_state | default(none) %}
+          {% if trigger.entity_id | default('') == 'sensor.wattpilot_charging_power' and previous is not none %}
+            {{ previous.state | float(none) }}
+          {% else %}
+            {{ states('sensor.wattpilot_charging_power') | float(none) }}
+          {% endif %}
+    - service: notify.battery_log
+      data:
+        message: >
+          {{ dict(schema=2, ts=outage_started, type='grid', event='wattpilot_outage_started',
+                  last_charging_power_w=last_charging_power,
+                  charging_at_outage=(last_charging_power | float(0) > 100) if is_number(last_charging_power) else none) | to_json }}
+    - wait_template: >
+        {% set mode = states.select.wattpilot_charging_mode %}
+        {% set power = states.sensor.wattpilot_charging_power %}
+        {% set start = as_timestamp(outage_started) %}
+        {{ mode is not none and power is not none
+           and mode.state in ['Eco', 'Default', 'Next Trip'] and is_number(power.state)
+           and start <= as_timestamp(mode.last_reported) <= as_timestamp(now())
+           and start <= as_timestamp(power.last_reported) <= as_timestamp(now()) }}
+    - service: notify.battery_log
+      data:
+        message: >
+          {% set mode = states.select.wattpilot_charging_mode %}
+          {% set power = states.sensor.wattpilot_charging_power %}
+          {{ dict(schema=2, ts=now().isoformat(), type='grid', event='wattpilot_outage_recovered',
+                  outage_started=outage_started, mode=mode.state, power_w=power.state | float(none),
+                  mode_reported_at=mode.last_reported.isoformat(), power_reported_at=power.last_reported.isoformat(),
+                  elapsed_seconds=((now() - as_datetime(outage_started)).total_seconds() | round(1))) | to_json }}
   mode: single
   max_exceeded: silent
 

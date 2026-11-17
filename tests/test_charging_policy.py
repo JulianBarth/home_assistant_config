@@ -238,6 +238,26 @@ class ReconnectWatchdogTests(unittest.TestCase):
         rig = self.watchdog(None)
         self.assertNotIn('homeassistant.reload_config_entry', rig.calls)
 
+    def test_recovery_requires_current_mode_and_fresh_power(self):
+        rig = TemplateRig()
+        rig.env.globals['outage_started'] = rig.when.isoformat()
+        mode = SimpleNamespace(state='Eco', last_reported=rig.when+timedelta(seconds=5))
+        power = SimpleNamespace(state='0', last_reported=rig.when-timedelta(seconds=1))
+        rig.when += timedelta(seconds=10)
+
+        class Reports(type(rig.states)):
+            select = SimpleNamespace(wattpilot_charging_mode=mode)
+            sensor = SimpleNamespace(wattpilot_charging_power=power)
+
+        rig.env.globals['states'] = Reports(rig.states)
+        monitor = next(a for a in AUTOMATIONS if a['alias'] == 'Log Wattpilot Outage and Recovery')
+        wait = next(step['wait_template'] for step in monitor['action'] if 'wait_template' in step)
+        self.assertFalse(rig.truth(rig.render(wait)))
+        power.last_reported = rig.when-timedelta(seconds=3)
+        self.assertTrue(rig.truth(rig.render(wait)))
+        power.state = 'unavailable'
+        self.assertFalse(rig.truth(rig.render(wait)))
+
 
 class Profile:
     def __init__(self, when, watts):self.when,self.profile=when,watts

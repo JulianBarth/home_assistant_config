@@ -173,6 +173,15 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         e.hass.services.async_call.assert_not_called()
         with self.assertRaises(Exception):await e.confirm(types.SimpleNamespace(data=dict(token='replay',budget_eur=1)))
 
+    async def test_idle_apply_never_releases_another_controllers_settings(self):
+        for enabled in (False, True):
+            with self.subTest(control_enabled=enabled):
+                e, _ = self.make()
+                e.settings['control_enabled'] = enabled
+                await e.apply(None)
+                e.hass.services.async_call.assert_not_called()
+                self.assertEqual(e.phase, 'idle')
+
     async def test_recommendation_or_safety_change_between_writes_releases(self):
         e,x=await self.start()
         async def calls(domain,service,data,**kw):

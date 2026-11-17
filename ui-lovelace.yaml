@@ -1642,24 +1642,13 @@ views:
         column_span: 1
         cards:
           - type: entities
-            title: Hold SOC Test Scripts
+            title: Hold SOC Diagnostics
             show_header_toggle: false
             entities:
-              - entity: script.test_hold_soc_enable
-                name: 'TEST: Enable Hold SOC'
-                confirmation:
-                  text: 'Run test: enable hold soc? This changes battery operating settings; automatic control may
-                    later override them.'
-              - entity: script.test_hold_soc_disable
-                name: 'TEST: Disable Hold SOC'
-                confirmation:
-                  text: 'Run test: disable hold soc? This changes battery operating settings; automatic control
-                    may later override them.'
               - entity: script.test_hold_soc_status
-                name: 'TEST: Check Status'
+                name: Check Hold SOC Status
                 confirmation:
-                  text: 'Run test: check status? This changes battery operating settings; automatic control may
-                    later override them.'
+                  text: Show the current hold settings?
             grid_options:
               columns: full
               rows: auto
@@ -1691,33 +1680,6 @@ views:
       - type: grid
         column_span: 1
         cards:
-          - type: entities
-            title: Advanced Modbus Controls
-            show_header_toggle: false
-            entities:
-              - entity: script.set_limited_discharge
-                name: Set Limited Discharge
-                confirmation:
-                  text: Run set limited discharge? This changes battery operating settings; automatic control may
-                    later override them.
-              - entity: script.half_regular_charge
-                name: Half Regular Charge
-                confirmation:
-                  text: Run half regular charge? This changes battery operating settings; automatic control may
-                    later override them.
-              - entity: script.discharge_at_half_rate
-                name: Discharge at Half Rate
-                confirmation:
-                  text: Run discharge at half rate? This changes battery operating settings; automatic control may
-                    later override them.
-              - entity: script.set_dynamic_discharge_limit
-                name: Dynamic Discharge Limit
-                confirmation:
-                  text: Run dynamic discharge limit? This changes battery operating settings; automatic control
-                    may later override them.
-            grid_options:
-              columns: full
-              rows: auto
           - type: markdown
             title: System Architecture
             content: |
@@ -2058,65 +2020,22 @@ views:
         cards:
           - type: markdown
             title: Manual service actions
-            content: These actions directly change battery operation. For everyday charging, use the manual charging
-              switch and target on Overview. Automatic control may subsequently change service settings.
+            content: Manual charging uses the target below. The 10% discharge limit applies when battery
+              automation is on and the battery is free of higher-priority work, such as car charging
+              or reserve protection.
             grid_options:
               columns: full
               rows: auto
           - type: entities
-            title: Manual Control Scripts
+            title: Manual Battery Requests
             show_header_toggle: false
             entities:
-              - entity: script.start_battery_charging
-                name: Start Charging
-                icon: mdi:battery-charging
-                confirmation:
-                  text: Run start charging? This changes battery operating settings; automatic control may later
-                    override them.
-              - entity: script.stop_battery_charging
-                name: Stop Charging
-                icon: mdi:battery-off
-                confirmation:
-                  text: Run stop charging? This changes battery operating settings; automatic control may later
-                    override them.
-              - entity: script.start_limit_discharging
-                name: Limit Discharge
-                icon: mdi:battery-lock
-                confirmation:
-                  text: Run limit discharge? This changes battery operating settings; automatic control may later
-                    override them.
-              - entity: script.stop_limit_discharging
-                name: Stop Limit Discharge
-                icon: mdi:battery-unlock
-                confirmation:
-                  text: Run stop limit discharge? This changes battery operating settings; automatic control may
-                    later override them.
-              - type: divider
-              - entity: script.set_regular_charge
-                name: Set Regular Charge
-                confirmation:
-                  text: Run set regular charge? This changes battery operating settings; automatic control may later
-                    override them.
-              - entity: script.forced_half_recharge
-                name: Force Half Recharge
-                confirmation:
-                  text: Run force half recharge? This changes battery operating settings; automatic control may
-                    later override them.
-              - entity: script.forced_full_recharge
-                name: Force Full Recharge
-                confirmation:
-                  text: Run force full recharge? This changes battery operating settings; automatic control may
-                    later override them.
-              - entity: script.charge_battery_reduced_rate
-                name: Reduced Charge Rate
-                confirmation:
-                  text: Run reduced charge rate? This changes battery operating settings; automatic control may
-                    later override them.
-              - entity: script.hold_battery_soc
-                name: Hold Battery SoC
-                confirmation:
-                  text: Run hold battery soc? This changes battery operating settings; automatic control may later
-                    override them.
+              - entity: input_number.manual_charge_target_soc
+                name: Manual Charge Target
+              - entity: input_boolean.manual_battery_charge
+                name: Charge to Target
+              - entity: input_boolean.manual_battery_discharge_limit
+                name: Limit Discharge to 10%
             grid_options:
               columns: full
               rows: auto

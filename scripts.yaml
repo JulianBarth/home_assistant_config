@@ -425,21 +425,19 @@ test_hold_soc_status:
 # =============================================================================
 
 start_battery_charging:
-  alias: "Start Battery Charging with Target SoC"
-  description: "Activate battery charging mode with forced full recharge"
+  alias: "Request Manual Battery Charging"
+  description: "Request charging to the manual target through the battery coordinator"
   sequence:
-    # Configure inverter for forced full recharge
-    - service: script.turn_on
-      target:
-        entity_id: script.forced_full_recharge
-    # Enable storage control mode
-    - action: switch.turn_on
-      target:
-        entity_id: switch.StorCtl_Mod
-    # Set status flag
     - service: input_boolean.turn_on
       target:
-        entity_id: input_boolean.battery_charging_active
+        entity_id: input_boolean.manual_battery_charge
+
+cancel_manual_battery_charging:
+  alias: "Cancel Manual Battery Charging"
+  sequence:
+    - service: input_boolean.turn_off
+      target:
+        entity_id: input_boolean.manual_battery_charge
 
 stop_battery_charging:
   alias: "Stop Battery Charging"
@@ -457,38 +455,64 @@ stop_battery_charging:
         entity_id: input_boolean.battery_charging_active
 
 start_limit_discharging:
-  alias: "Start Limit Discharging"
-  description: "Limit battery discharge (e.g., during car charging)"
+  alias: "Request Manual Battery Discharge Limit"
   sequence:
-    # Configure inverter for limited discharge
-    - service: script.turn_on
-      target:
-        entity_id: script.set_limited_discharge
-    # Enable storage control mode
-    - action: switch.turn_on
-      target:
-        entity_id: switch.StorCtl_Mod
-    # Set status flag
     - service: input_boolean.turn_on
       target:
-        entity_id: input_boolean.battery_no_discharging_active
+        entity_id: input_boolean.manual_battery_discharge_limit
 
 stop_limit_discharging:
-  alias: "Stop Limit Discharging"
-  description: "Remove discharge limitation and restore normal behavior"
+  alias: "Cancel Manual Battery Discharge Limit"
   sequence:
-    # Restore regular charge/discharge behavior
-    - service: script.turn_on
-      target:
-        entity_id: script.set_regular_charge
-    # Disable storage control mode
-    - action: switch.turn_off
-      target:
-        entity_id: switch.StorCtl_Mod
-    # Clear status flag
     - service: input_boolean.turn_off
       target:
-        entity_id: input_boolean.battery_no_discharging_active
+        entity_id: input_boolean.manual_battery_discharge_limit
+
+apply_manual_discharge_limit:
+  alias: "Apply Manual Battery Discharge Limit"
+  description: "Apply the 10% cap in the coordinator when higher-priority modes are idle"
+  sequence:
+    - condition: template
+      value_template: &manual_limit_allowed >-
+        {% set soc = states('sensor.reading_energy_battery_soc_scaled') | float(-1) %}
+        {{ is_state('input_boolean.manual_battery_discharge_limit', 'on')
+           and is_state('input_boolean.battery_automation_on', 'on')
+           and is_state('binary_sensor.grid_control_ready', 'on')
+           and is_state('binary_sensor.inverter_data_valid', 'on')
+           and is_state('binary_sensor.car_charging_stable', 'off')
+           and states('sensor.ortsnetz_support_session') not in ['active', 'stopping']
+           and 0 < soc <= 10000 }}
+    - service: script.set_limited_discharge
+    - service: homeassistant.update_entity
+      target:
+        entity_id:
+          - sensor.percent_max_discharge_rte
+          - sensor.percent_max_charge_rte
+    - if:
+        - condition: template
+          value_template: *manual_limit_allowed
+        - condition: template
+          value_template: >
+            {{ states('sensor.percent_max_discharge_rte') | float(-1) == 10
+               and states('sensor.percent_max_charge_rte') | float(-1) == 100 }}
+      then:
+        - service: switch.turn_on
+          target:
+            entity_id: switch.storctl_mod
+        - condition: state
+          entity_id: switch.storctl_mod
+          state: "on"
+        - service: input_boolean.turn_off
+          target:
+            entity_id: input_boolean.battery_charging_active
+        - service: input_boolean.turn_on
+          target:
+            entity_id: input_boolean.battery_no_discharging_active
+      else:
+        - service: script.stop_battery_charging
+        - service: input_boolean.turn_off
+          target:
+            entity_id: input_boolean.battery_no_discharging_active
 
 charge_battery_limit_discharge:
   alias: "Charge Battery with Limited Discharge"
@@ -555,7 +579,7 @@ charge_battery_to_target:
   description: "Force charging with a 50% taper below 98% targets; respect inverter safety"
   sequence:
     - condition: template
-      value_template: >
+      value_template: &charge_allowed >
         {% set soc = states('sensor.reading_energy_battery_soc_scaled') | float(default=-1) %}
         {% set target = states('input_number.battery_target_soc') | float(default=-1) %}
         {{ states('sensor.ortsnetz_support_session') not in ['active', 'stopping']
@@ -565,23 +589,74 @@ charge_battery_to_target:
                 or is_state('input_boolean.manual_battery_charge', 'on'))
            and 0 < soc <= 10000 and 0 < target <= 100
            and soc < target * 100 }}
-    - choose:
-        - conditions:
-            - condition: template
-              value_template: >
-                {% set target = states('input_number.battery_target_soc') | float(100) %}
-                {% set soc = states('sensor.reading_energy_battery_soc_scaled') | float(0) / 100 %}
-                {% set threshold = states('input_number.battery_hold_threshold') | float(3) %}
-                {{ target < 98 and soc >= target - threshold }}
-          sequence:
-            # Out=-50%, In=+50% requests charging at 50% of WChaMax.
-            # This is a power request, not a BMS SoC limit or a battery freeze.
-            - service: script.charge_battery_reduced_rate
-      default:
-        - service: script.forced_full_recharge
-    - service: switch.turn_on
+    - variables:
+        charging_floor_pct: >
+          {% set target = states('input_number.battery_target_soc') | float(100) %}
+          {% set soc = states('sensor.reading_energy_battery_soc_scaled') | float(0) / 100 %}
+          {% set threshold = states('input_number.battery_hold_threshold') | float(3) %}
+          {{ 50 if target < 98 and soc >= target - threshold else 80 }}
+    # Widen the power window before applying the floor, including after taper.
+    - service: modbus.write_register
+      data:
+        hub: fronius1
+        unit: 1
+        address: 40366
+        value: 10000
+    - service: homeassistant.update_entity
       target:
-        entity_id: switch.storctl_mod
+        entity_id: sensor.percent_max_charge_rte
+    - condition: template
+      value_template: "{{ states('sensor.percent_max_charge_rte') | float(-1) == 100 }}"
+    - condition: template
+      value_template: *charge_allowed
+    - service: modbus.write_register
+      data:
+        hub: fronius1
+        unit: 1
+        address: 40365
+        value: "{{ 65536 - charging_floor_pct | int * 100 }}"
+    - service: homeassistant.update_entity
+      target:
+        entity_id: sensor.percent_max_discharge_rte
+    - if:
+        - condition: template
+          value_template: >
+            {{ charging_floor_pct | int == 50
+               and states('sensor.percent_max_discharge_rte') | float(101) == -50 }}
+        - condition: template
+          value_template: *charge_allowed
+      then:
+        - service: modbus.write_register
+          data:
+            hub: fronius1
+            unit: 1
+            address: 40366
+            value: 5000
+    - service: homeassistant.update_entity
+      target:
+        entity_id:
+          - sensor.percent_max_discharge_rte
+          - sensor.percent_max_charge_rte
+    - if:
+        - condition: template
+          value_template: >
+            {{ states('sensor.percent_max_discharge_rte') | float(101) == -(charging_floor_pct | int)
+               and states('sensor.percent_max_charge_rte') | float(-1) == (50 if charging_floor_pct | int == 50 else 100) }}
+        - condition: template
+          value_template: *charge_allowed
+      then:
+        - service: switch.turn_on
+          target:
+            entity_id: switch.storctl_mod
+      else:
+        - service: script.stop_battery_charging
+        - service: input_boolean.turn_off
+          target:
+            entity_id: input_boolean.battery_no_discharging_active
+        - stop: "Battery charging permission or register readback failed"
+    - condition: state
+      entity_id: switch.storctl_mod
+      state: "on"
     - service: input_boolean.turn_on
       target:
         entity_id: input_boolean.battery_charging_active

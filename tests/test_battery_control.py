@@ -90,6 +90,8 @@ class Rig:
             elif 'wait_template' in step:
                 if not self.truth(self.render(step['wait_template'])):
                     raise TimeoutError('Expected readback was not acknowledged')
+            elif 'stop' in step:
+                return
             elif 'if' in step:
                 self.run(step.get('then', []) if self.condition(step['if']) else step.get('else', []))
             elif 'event' in step:
@@ -120,8 +122,12 @@ class Rig:
                     self.next_trip_time = data['trigger_time']
                     self.states['sensor.car_next_trip_charger_time'] = self.next_trip_time
                 elif service == 'homeassistant.update_entity':
-                    if step['target']['entity_id'] == 'sensor.percent_max_discharge_rte':
-                        self.states['sensor.percent_max_discharge_rte'] = str(self.registers[40365]/100)
+                    entities = step['target']['entity_id']
+                    for entity in entities if isinstance(entities, list) else [entities]:
+                        address = {'sensor.percent_max_discharge_rte': 40365,
+                                   'sensor.percent_max_charge_rte': 40366}.get(entity)
+                        if address:
+                            self.states[entity] = str(self.registers[address]/100)
                 elif service == 'homeassistant.reload_config_entry':
                     pass  # Record the request; offline tests never reload HA.
                 elif service == 'notify.battery_log':

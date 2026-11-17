@@ -16,7 +16,7 @@ dependencies pinned in `requirements.txt`:
 python3 -m venv .venv
 .venv/bin/python -m pip install -r tests/requirements.txt
 .venv/bin/python -m unittest discover -s tests -v
-node --test tests/test_energy_flow.cjs
+node --test tests/*.cjs
 ```
 
 The tests run locally without contacting Home Assistant or changing hardware.
