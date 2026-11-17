@@ -1,6 +1,7 @@
 """Household-first car control, Next Trip requests and quantity-aware purchases."""
 from datetime import datetime, timedelta, timezone
 import json
+import re
 import unittest
 from types import SimpleNamespace
 
@@ -165,6 +166,7 @@ class NextTripTests(unittest.TestCase):
         rig.attrs[('number.wattpilot_next_trip_charging','unit_of_measurement')]=unit
         rig.attrs[('select.wattpilot_charging_mode','options')]=['Default','Eco','Next Trip']
         rig.env.globals['device_id']=lambda entity:'charger-device'
+        rig.env.filters['regex_match'] = lambda value, pattern: re.match(pattern, value) is not None
         return rig
 
     def test_energy_conversion_and_time_reach_native_services_before_mode(self):
@@ -188,6 +190,27 @@ class NextTripTests(unittest.TestCase):
             self.assertEqual(rig.calls,[])
         rig=self.rig('km');rig.run(SCRIPTS['car_set_next_trip']['sequence'])
         self.assertEqual(rig.calls,[])
+
+    def test_explicit_trip_values_are_applied_together_and_remembered(self):
+        rig = self.rig()
+        rig.env.globals.update(requested_time='06:15:00', requested_energy_kwh=30)
+        rig.run(SCRIPTS['car_set_next_trip']['sequence'])
+        self.assertEqual(rig.next_trip_time, '06:15:00')
+        self.assertEqual(rig.states('number.wattpilot_next_trip_charging'), '30000.0')
+        self.assertEqual(rig.states('input_datetime.car_next_trip_ready_by'), '06:15:00')
+        self.assertEqual(float(rig.states('input_number.car_next_trip_energy_kwh')), 30)
+
+    def test_invalid_explicit_values_do_not_fall_back_to_old_settings(self):
+        for field, value in [('requested_time', '27:00:00'),
+                             ('requested_time', '07:59:60'),
+                             ('requested_time', ''),
+                             ('requested_energy_kwh', 4.5),
+                             ('requested_energy_kwh', 0)]:
+            with self.subTest(field=field, value=value):
+                rig = self.rig()
+                rig.env.globals[field] = value
+                rig.run(SCRIPTS['car_set_next_trip']['sequence'])
+                self.assertEqual(rig.calls, [])
 
     def test_return_to_eco_releases_cheap_grid_claim(self):
         rig=self.rig();rig.states['select.wattpilot_charging_mode']='Next Trip'

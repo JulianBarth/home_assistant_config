@@ -57,184 +57,34 @@ views:
             grid_options:
               columns: full
               rows: auto
-          - type: tile
-            entity: sensor.netzspannungsstatus
-            name: Ortsnetz · Beitrag & Kosten
-            icon: mdi:transmission-tower
-            vertical: false
-            tap_action:
-              action: navigate
-              navigation_path: /energy-overview/ortsnetz
-            icon_tap_action:
-              action: navigate
-              navigation_path: /energy-overview/ortsnetz
-            grid_options:
-              columns: full
-              rows: auto
       - type: grid
         column_span: 1
         cards:
+          - &next_trip_controls
+            type: custom:next-trip-card
+            grid_options:
+              columns: full
+              rows: auto
           - type: entities
-            title: Controls
+            title: Home battery controls
             show_header_toggle: false
             entities:
               - entity: input_boolean.battery_automation_on
-                name: Automatic battery charging
+                name: Automatic charging
+              - entity: input_number.manual_charge_target_soc
+                name: Manual charge target
               - entity: input_boolean.manual_battery_charge
-                name: Manual charging
-              - entity: input_boolean.car_smart_charging_on
-                name: Smart car charging
+                name: Charge to manual target
             grid_options:
               columns: full
               rows: auto
-          - type: conditional
-            conditions:
-              - entity: input_boolean.manual_battery_charge
-                state: 'on'
-            card:
-              type: entities
-              title: Manual charging target
-              show_header_toggle: false
-              entities:
-                - entity: input_number.manual_charge_target_soc
-                  name: Charge to
-            grid_options:
-              columns: full
-              rows: auto
-          - type: markdown
-            content: |
-              {% set price = states('sensor.tibber_cached_energy_prices') %}
-              {% set power = states('sensor.wattpilot_charging_power') %}
-              {% if is_state('input_boolean.car_cheap_grid_active', 'on') %}
-              **Cheap-grid charging**
-              {% if is_state('binary_sensor.tibber_cached_price_data_valid', 'on') and is_number(price) %}
-              {{ (price | float * 100) | round(1) }} ct/kWh ·
-              {% else %}
-              Price unavailable ·
-              {% endif %}
-              {{ (power | float / 1000) | round(2) ~ ' kW' if is_number(power) else 'Power unavailable' }}
-              {% elif is_state('input_boolean.car_boost_active', 'on') %}
-              **Solar boost running**
-              {% set budget = states('sensor.car_boost_energy_budget') %}
-              {{ (budget | float / 1000) | round(1) ~ ' kWh available from the home battery.' if is_number(budget) else 'Boost budget unavailable.' }}
-              {% elif is_state('input_boolean.car_boost_suppressed', 'on') %}
-              **Solar boost paused**
-              Reconnect the car to allow another boost.
-              {% elif is_state('input_boolean.car_smart_charging_on', 'off') %}
-              **Smart charging disabled**
-              {% elif is_state('binary_sensor.wattpilot_33175380_stecker', 'on') %}
-              **Connected, waiting**
-              Waiting for solar surplus, a viable boost, or a cheap-grid window.
-              {% elif is_state('binary_sensor.wattpilot_33175380_stecker', 'off') %}
-              **Car disconnected**
-              {% else %}
-              **Connection status unavailable**
-              {% endif %}
-            title: Car charging
-            grid_options:
-              columns: full
-              rows: auto
-          - &next_trip_controls
-            type: vertical-stack
-            grid_options:
-              columns: full
-              rows: auto
-            cards:
-              - type: entities
-                title: Next Trip
-                show_header_toggle: false
-                entities:
-                  - entity: input_datetime.car_next_trip_ready_by
-                    name: Ready by
-                  - entity: input_number.car_next_trip_energy_kwh
-                    name: Energy to add
-              - type: grid
-                columns: 4
-                square: false
-                cards:
-                  - type: button
-                    name: 5 kWh
-                    icon: mdi:battery-20
-                    tap_action:
-                      action: perform-action
-                      perform_action: input_number.set_value
-                      target:
-                        entity_id: input_number.car_next_trip_energy_kwh
-                      data:
-                        value: 5
-                  - type: button
-                    name: 10 kWh
-                    icon: mdi:battery-40
-                    tap_action:
-                      action: perform-action
-                      perform_action: input_number.set_value
-                      target:
-                        entity_id: input_number.car_next_trip_energy_kwh
-                      data:
-                        value: 10
-                  - type: button
-                    name: 20 kWh
-                    icon: mdi:battery-60
-                    tap_action:
-                      action: perform-action
-                      perform_action: input_number.set_value
-                      target:
-                        entity_id: input_number.car_next_trip_energy_kwh
-                      data:
-                        value: 20
-                  - type: button
-                    name: 30 kWh
-                    icon: mdi:battery-80
-                    tap_action:
-                      action: perform-action
-                      perform_action: input_number.set_value
-                      target:
-                        entity_id: input_number.car_next_trip_energy_kwh
-                      data:
-                        value: 30
-              - type: markdown
-                content: >-
-                  {% set ready = states('input_datetime.car_next_trip_ready_by') %}
-                  {% set amount = states('input_number.car_next_trip_energy_kwh') %}
-                  {% if ready not in ['unknown', 'unavailable'] and is_number(amount) %}
-                  {% set deadline = today_at(ready) %}
-                  {% set tomorrow = deadline <= now() %}
-                  Selected: **{{ amount | float | round(0) }} kWh** by
-                  **{{ 'tomorrow' if tomorrow else 'today' }} {{ ready[:5] }}**.
-
-                  Energy to add to the car. Tap **Set Next Trip** to apply.
-                  {% else %}
-                  Choose a ready-by time and the energy to add.
-                  {% endif %}
-
-                  Charger mode: **{{ states('select.wattpilot_charging_mode') }}**.
-                  {% set confirmed = states('sensor.car_next_trip_charger_time') %}
-                  {% if confirmed not in ['unknown', 'unavailable'] %}
-                  Last confirmed ready-by time: **{{ confirmed[:5] }}**.
-                  {% endif %}
-              - type: grid
-                columns: 2
-                square: false
-                cards:
-                  - type: button
-                    name: Set Next Trip
-                    icon: mdi:car-clock
-                    tap_action:
-                      action: perform-action
-                      perform_action: script.car_set_next_trip
-                  - type: button
-                    name: Use Eco
-                    icon: mdi:solar-power
-                    tap_action:
-                      action: perform-action
-                      perform_action: script.car_return_to_eco
           - type: button
-            name: Charging details
-            icon: mdi:lightning-bolt
+            name: Battery options
+            icon: mdi:battery-cog-outline
             show_state: false
             tap_action:
               action: navigate
-              navigation_path: /energy-overview/charging_logic
+              navigation_path: /energy-overview/manual_controls
             hold_action:
               action: none
             grid_options:
@@ -333,6 +183,20 @@ views:
       - type: grid
         column_span: 1
         cards:
+          - type: tile
+            entity: sensor.netzspannungsstatus
+            name: Ortsnetz · Beitrag & Kosten
+            icon: mdi:transmission-tower
+            vertical: false
+            tap_action:
+              action: navigate
+              navigation_path: /energy-overview/ortsnetz
+            icon_tap_action:
+              action: navigate
+              navigation_path: /energy-overview/ortsnetz
+            grid_options:
+              columns: full
+              rows: auto
           - type: markdown
             title: Grid charging price advantage
             content: |
@@ -386,7 +250,6 @@ views:
         text_only: true
         content: |-
           # Overview
-          Your home energy, clearly.
   - title: Energy
     path: energy_flow
     icon: mdi:transmission-tower

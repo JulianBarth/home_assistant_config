@@ -80,6 +80,8 @@ custom_components/*
 !previews/ortsnetz.html
 !tests/test_ortsnetz_support.py
 !tests/test_ortsnetz_card.cjs
+!www/next-trip-card.js
+!tests/test_next_trip_card.cjs
 ortsnetz_private.yaml
 ortsnetz-upload-private.json
 ortsnetz_support.jsonl

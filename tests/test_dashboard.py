@@ -2,7 +2,7 @@
 from pathlib import Path
 import unittest
 import yaml
-from jinja2 import Environment, StrictUndefined
+from jinja2 import Environment
 
 ROOT = Path(__file__).resolve().parents[1]
 DASHBOARD = yaml.safe_load((ROOT / 'ui-lovelace.yaml').read_text())
@@ -47,23 +47,21 @@ class DashboardTests(unittest.TestCase):
                 if row.get('entity','').startswith('script.'):
                     self.assertTrue(row['confirmation']['text'])
 
-    def test_overview_templates_do_not_render_unknown_as_zero(self):
+    def test_overview_shows_the_manual_target_before_the_switch(self):
         overview = DASHBOARD['views'][0]
-        env = Environment(undefined=StrictUndefined)
-        states = {'sensor.grid_connection_status':'uncertain'}
-        env.globals.update(states=lambda id: states.get(id,'unavailable'),
-                           is_state=lambda id,value: states.get(id,'unavailable') == value,
-                           state_attr=lambda *_: None,
-                           is_number=lambda value: str(value).replace('.','',1).isdigit())
-        cards = [x for x in walk(overview) if x.get('type') == 'markdown' and 'title' in x]
-        car = next(x for x in cards if x['title'] == 'Car charging')
-        rendered = env.from_string(car['content']).render()
-        self.assertIn('Connection status unavailable', rendered)
-        states['input_boolean.car_cheap_grid_active']='on'
-        rendered = env.from_string(car['content']).render()
-        self.assertIn('Price unavailable', rendered)
-        self.assertIn('Power unavailable', rendered)
-        self.assertNotIn('0.0 ct/kWh', rendered)
+        cards = [card for section in overview['sections'] for card in section['cards']]
+        battery = next(card for card in cards if card.get('title') == 'Home battery controls')
+        entities = [row['entity'] for row in battery['entities']]
+        self.assertLess(entities.index('input_number.manual_charge_target_soc'),
+                        entities.index('input_boolean.manual_battery_charge'))
+        self.assertNotIn('visibility', battery)
+
+    def test_next_trip_card_is_prominent_and_registered(self):
+        overview, _, charging = DASHBOARD['views'][:3]
+        for view in (overview, charging):
+            self.assertEqual(sum(card.get('type') == 'custom:next-trip-card' for card in walk(view)), 1)
+        self.assertEqual(charging['sections'][0]['cards'][0]['type'], 'custom:next-trip-card')
+        self.assertIn('/local/next-trip-card.js?', (ROOT / 'configuration.yaml').read_text())
 
     def test_theme_and_resource_are_available(self):
         theme = yaml.safe_load((ROOT / 'themes/energy-calm.yaml').read_text())

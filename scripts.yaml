@@ -14,10 +14,23 @@ car_set_next_trip:
   alias: "Set Next Trip"
   description: "Send the selected local ready-by time and added energy to the Wattpilot"
   mode: single
+  fields:
+    requested_time:
+      name: Ready by
+      selector:
+        time: {}
+    requested_energy_kwh:
+      name: Energy to add
+      selector:
+        number:
+          min: 1
+          max: 100
+          step: 1
+          unit_of_measurement: kWh
   sequence:
     - variables:
-        energy_kwh: "{{ states('input_number.car_next_trip_energy_kwh') | float(0) }}"
-        ready_by: "{{ states('input_datetime.car_next_trip_ready_by') }}"
+        energy_kwh: "{{ requested_energy_kwh | default(states('input_number.car_next_trip_energy_kwh')) | float(0) }}"
+        ready_by: "{{ requested_time | default(states('input_datetime.car_next_trip_ready_by')) }}"
         charger_device: "{{ device_id('select.wattpilot_charging_mode') }}"
         energy_unit: "{{ state_attr('number.wattpilot_next_trip_charging', 'unit_of_measurement') }}"
     - condition: template
@@ -26,9 +39,29 @@ car_set_next_trip:
            and states('select.wattpilot_charging_mode') in ['Eco', 'Default', 'Next Trip']
            and 'Next Trip' in (state_attr('select.wattpilot_charging_mode', 'options') or [])
            and 1 <= energy_kwh | float(0) <= 100
-           and ready_by not in ['unknown', 'unavailable', '']
+           and energy_kwh | float(0) == energy_kwh | int(0)
+           and ready_by is string and ready_by | regex_match('^(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$')
            and energy_unit in ['Wh', 'kWh']
            and charger_device is string and charger_device | length > 0 }}
+    # The optional explicit request keeps both values together in this single
+    # script run. Store the selection so it can be reused even after a retry.
+    - if:
+        - condition: template
+          value_template: "{{ requested_time is defined or requested_energy_kwh is defined }}"
+      then:
+        - service: input_datetime.set_datetime
+          target:
+            entity_id: input_datetime.car_next_trip_ready_by
+          data:
+            time: "{{ ready_by }}"
+        - service: input_number.set_value
+          target:
+            entity_id: input_number.car_next_trip_energy_kwh
+          data:
+            value: "{{ energy_kwh | int }}"
+    - condition: state
+      entity_id: binary_sensor.grid_control_ready
+      state: "on"
     - service: switch.turn_off
       target:
         entity_id: switch.wattpilot_boost
