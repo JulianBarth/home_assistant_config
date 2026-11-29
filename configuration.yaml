@@ -20,12 +20,12 @@ lovelace:
       type: module
     - url: /local/next-trip-card.js?v=20261117-1
       type: module
-    - url: /hacsfiles/ha-sankey-chart/ha-sankey-chart.js
+    - url: /local/community/ha-sankey-chart/ha-sankey-chart.js
       type: module
-    - url: /hacsfiles/power-flow-card-plus/power-flow-card-plus.js
+    - url: /local/community/power-flow-card-plus/power-flow-card-plus.js
       type: module
-    # Future-price/forecast charts — install "apexcharts-card" via HACS
-    - url: /hacsfiles/apexcharts-card/apexcharts-card.js
+    # Future-price/forecast charts — install "apexcharts-card" via Marketplace
+    - url: /local/community/apexcharts-card/apexcharts-card.js
       type: module
   dashboards:
     energy-overview:

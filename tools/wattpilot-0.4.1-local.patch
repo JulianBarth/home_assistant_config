@@ -1,0 +1,290 @@
+--- a/manifest.json
++++ b/manifest.json
+@@ -8,5 +8,5 @@
+   "iot_class": "local_polling",
+   "issue_tracker": "https://github.com/mk-maddin/wattpilot-HA/issues",
+   "requirements": ["wattpilot>=0.2", "importlib_metadata>=4.0.0", "aiofiles>=23.2.1"],
+-  "version": "0.4.1"
++  "version": "0.4.1+local.1"
+ }
+--- a/services.py
++++ b/services.py
+@@ -52,37 +52,42 @@
+ 
+ 
+ async def async_service_SetNextTrip(hass: HomeAssistant, call: ServiceCall) -> None:
+-    """Service to set the next trip timestamp"""
+-    try:
+-        device_id = call.data.get(CONF_DEVICE_ID, None)
+-        trigger_time = call.data.get(CONF_TRIGGER_TIME, None)
+-        if device_id is None:
+-            _LOGGER.error("%s - async_service_SetNextTrip: %s is a required parameter", DOMAIN, CONF_DEVICE_ID)
+-            return None
+-        elif trigger_time is None: 
+-            _LOGGER.error("%s - async_service_SetNextTrip: %s is a required parameter", DOMAIN, CONF_TRIGGER_TIME)
+-            return None
+-
+-        _LOGGER.debug("%s - async_service_SetNextTrip: get charger for device_id: %s", DOMAIN, device_id)
+-        charger = await async_GetChargerFromDeviceID(hass, device_id)
+-        if charger is None:
+-            _LOGGER.error("%s - async_service_SetNextTrip: unable to get charger for: %s", DOMAIN, CONF_DEVICE_ID)
+-            return None
+-
+-        _LOGGER.debug("%s - async_service_SetNextTrip: trigger time: %s", DOMAIN, trigger_time)
+-        timestamp = int(time.mktime(datetime.datetime.strptime("1970-01-01 "+trigger_time, "%Y-%m-%d %H:%M:%S").timetuple()))
+-
+-        _LOGGER.debug("%s - async_service_SetNextTrip: validate daylight saving", DOMAIN)
+-        tds = await async_GetChargerProp(charger,'tds')
+-        if int(tds) == 1:
+-            _LOGGER.debug("%s - async_service_SetNextTrip: apply daylight saving time", DOMAIN)
+-            timestamp = timestamp + 3600
+-
+-        _LOGGER.debug("%s - async_service_SetNextTrip: set nexttrip timesamp %s for charger: %s", DOMAIN, timestamp, charger.name)
+-        await async_SetChargerProp(charger,'ftt',timestamp)
+-
+-    except Exception as e:
+-        _LOGGER.error("%s - async_service_SetNextTrip: %s failed: %s (%s.%s)", DOMAIN, call, str(e), e.__class__.__module__, type(e).__name__)
++    """Set charger-local seconds since midnight and verify property readback.
++
++    ftt is a local wall-clock duration, not a Unix timestamp. The charger applies
++    its own timezone and automatic DST rules; tds=1 selects a rule, not whether
++    summer time is active today. Never add an unconditional hour.
++    """
++    device_id = call.data.get(CONF_DEVICE_ID)
++    trigger_time = call.data.get(CONF_TRIGGER_TIME)
++    if not device_id or trigger_time is None:
++        raise ValueError("A charger and ready-by time are required")
++    parsed = datetime.datetime.strptime(str(trigger_time), "%H:%M:%S").time()
++    seconds = parsed.hour * 3600 + parsed.minute * 60 + parsed.second
++    charger = await async_GetChargerFromDeviceID(hass, device_id)
++    if charger is None:
++        raise ValueError("The selected Wattpilot is unavailable")
++    if not charger.connected or not charger.allPropsInitialized:
++        raise RuntimeError("The Wattpilot is not connected and initialized")
++    if not await async_SetChargerProp(charger, 'ftt', seconds):
++        raise RuntimeError("The Wattpilot departure time could not be sent")
++    for _ in range(40):
++        observed = await async_GetChargerProp(charger, 'ftt')
++        if not charger.connected or not charger.allPropsInitialized:
++            raise RuntimeError("The Wattpilot disconnected before confirming departure time")
++        # bool is an int subclass; int(float) truncates. Neither is evidence
++        # that the charger has confirmed the requested whole-second deadline.
++        numeric = isinstance(observed, (int, float)) and not isinstance(observed, bool)
++        integer_text = isinstance(observed, str) and observed.strip().isascii() and observed.strip().isdigit()
++        if (numeric and observed == seconds) or (integer_text and int(observed) == seconds):
++            hass.bus.async_fire('wattpilot_next_trip_applied', {
++                'device_id': device_id,
++                'local_time': parsed.isoformat(),
++                'seconds': seconds,
++            })
++            return
++        await asyncio.sleep(.25)
++    raise TimeoutError("The Wattpilot did not confirm the requested departure time")
+ 
+ 
+ async def async_service_SetGoECloud(hass: HomeAssistant, call: ServiceCall) -> None:
+--- a/update.py
++++ b/update.py
+@@ -8,7 +8,7 @@
+ import yaml
+ import os
+ import re
+-from packaging.version import Version
++from packaging.version import InvalidVersion, Version
+ 
+ from homeassistant.core import (
+     callback,
+@@ -125,37 +125,40 @@
+ 
+ 
+     def _update_available_versions(self, v_list=None, return_latest=False):
+-        """Get the latest update version of available versions"""
+-        _LOGGER.debug("%s - %s: _update_available_versions", self._charger_id, self._identifier)
++        """Select valid announcements, retaining the installed state if absent."""
++        # Never retain install candidates after an empty/invalid announcement.
++        self._available_versions = {}
+         try:
+-            if v_list is None: v_list = GetChargerProp(self._charger,self._identifier, None)
+-            if v_list is None and hasattr(self, _attr_installed_version) and not self._attr_installed_version is None:
+-                v_list = [ self._attr_installed_version ]
+-            elif v_list is None: v_list = [ self._dummy_version ]
+-            elif not isinstance(v_list, list): v_list = [ v_list ]
+-            self._available_versions = self._get_versions_dict(v_list)          
+-            latest = list(self._available_versions.keys())
+-            latest.sort(key=Version)               
+-            return latest[-1]
++            if v_list is None:
++                v_list = GetChargerProp(self._charger, self._identifier, None)
++            if not isinstance(v_list, list):
++                v_list = [v_list]
++            self._available_versions = self._get_versions_dict(v_list)
++            if self._available_versions:
++                return max(self._available_versions, key=Version)
++            # No advertised update is normal. Do not invent a dummy version or
++            # offer the installed version as a selectable firmware download.
++            installed = self._get_versions_dict([self._attr_installed_version])
++            return next(iter(installed), None)
+         except Exception as e:
+-            _LOGGER.error("%s - %s: _get_versions_dict failed: %s (%s.%s)", self._charger_id, self._identifier, str(e), e.__class__.__module__, type(e).__name__)
+-            if return_latest: self._dummy_version
++            _LOGGER.error("%s - %s: _update_available_versions failed: %s", self._charger_id, self._identifier, e)
+             return None
+ 
+ 
+-    def _get_versions_dict(self, v_list:list ) -> dict|None:
+-        """Create a dict with clean and named versions"""
+-        _LOGGER.debug("%s - %s: _get_versions_dict", self._charger_id, self._identifier)
+-        try:
+-            versions = {}
+-            for v in v_list:
+-                c = (v.lower()).replace('x','0')
+-                c = re.sub(r'^(v|ver|vers|version)*\s*\.*\s*([0-9.x]*)\s*-?\s*((alpha|beta|dev|rc|post|a|b|release)+[0-9]*)?\s*.*$',r'\2\3',c)
+-                versions[c]=v
+-            return versions
+-        except Exception as e:
+-            _LOGGER.error("%s - %s: _get_versions_dict failed: %s (%s.%s)", self._charger_id, self._identifier, str(e), e.__class__.__module__, type(e).__name__)
+-            return None
++    def _get_versions_dict(self, v_list: list) -> dict:
++        """Normalize valid versions while preserving the charger's wire values."""
++        versions = {}
++        for value in v_list:
++            if not isinstance(value, str) or not value.strip():
++                continue
++            cleaned = re.sub(r'^(?:version|vers|ver|v)\s*\.?\s*(?=\d)', '', value.strip(), flags=re.IGNORECASE)
++            try:
++                normalized = str(Version(cleaned.lower().replace('x', '0')))
++            except InvalidVersion:
++                _LOGGER.debug("%s - %s: ignoring invalid firmware version %r", self._charger_id, self._identifier, value)
++                continue
++            versions[normalized] = value
++        return versions
+ 
+ 
+     async def async_install(self, version: str | None, backup: bool, **kwargs: Any ) -> None:
+--- a/utils.py
++++ b/utils.py
+@@ -244,12 +244,8 @@
+         device = device_registry.async_get(device_id)
+ 
+         _LOGGER.debug("%s - async_GetDataStoreFromDeviceID: get charger data store for config entry", DOMAIN)
+-        entry_data = None
+-        for entry_id in device.config_entries:
+-            if not entry_data is None:
+-                continue
+-            entry_data = hass.data[DOMAIN].get(entry_id, None)
+-            await asyncio.sleep(0)
++        entry_id = getattr(device, 'config_entry_id', None)
++        entry_data = hass.data.get(DOMAIN, {}).get(entry_id)
+         if entry_data is None:
+             _LOGGER.error("%s - async_GetDataStoreFromDeviceID: Unable to receive data store for device: %s", DOMAIN, device_id)
+             return None
+@@ -258,24 +254,15 @@
+         return entry_data
+     except Exception as e:
+         _LOGGER.error("%s - async_GetDataStoreFromDeviceID: Could not get data store %s: %s (%s.%s)", DOMAIN, device_id, str(e), e.__class__.__module__, type(e).__name__)
+-        return False
++        return None
+ 
+ 
+ async def async_GetChargerFromDeviceID(hass: HomeAssistant, device_id: str):
+     """Async: return the charger object for a specific device_id"""
+     try:
+         _LOGGER.debug("%s - async_GetChargerFromDeviceID: receiving device: %s", DOMAIN, device_id)
+-        device_registry = dr.async_get(hass)
+-        device = device_registry.async_get(device_id)
+-
+-        _LOGGER.debug("%s - async_GetChargerFromDeviceID: get charger object and data store for config entry", DOMAIN)
+-        charger = None
+-        for entry_id in device.config_entries:
+-            if not charger is None:
+-                continue
+-            entry_data = hass.data[DOMAIN].get(entry_id, None)
+-            charger = entry_data.get(CONF_CHARGER, None)
+-            await asyncio.sleep(0)
++        entry_data = await async_GetDataStoreFromDeviceID(hass, device_id)
++        charger = entry_data.get(CONF_CHARGER) if entry_data else None
+         if charger is None:
+             _LOGGER.error("%s - async_GetChargerFromDeviceID: Unable to identify charger object for device: %s", DOMAIN, device_id)
+             return None
+@@ -284,12 +271,11 @@
+         return charger
+     except Exception as e:
+         _LOGGER.error("%s - async_GetChargerFromDeviceID: Could not get charger %s: %s (%s.%s)", DOMAIN, device_id, str(e), e.__class__.__module__, type(e).__name__)
+-        return False
++        return None
+ 
+ 
+ async def async_ConnectCharger(entry_or_device_id, data, charger=None, session=None):
+     """Async: connect charger and handle connection errors"""
+-    created = charger is None
+     try:
+         con = data.get(CONF_CONNECTION,CONF_LOCAL)
+         if charger is None and con == CONF_LOCAL:
+@@ -314,7 +300,7 @@
+         charger.connect()
+     except Exception as e:
+         _LOGGER.error("%s - async_ConnectCharger: Connecting charger failed: %s (%s.%s)", entry_or_device_id, str(e), e.__class__.__module__, type(e).__name__)
+-        if created and charger is not None:
++        if charger is not None:
+             await async_DisconnectCharger(entry_or_device_id, charger)
+         return False
+     
+@@ -323,32 +309,25 @@
+         timer=0
+         timeout=data.get(CONF_TIMEOUT, DEFAULT_TIMEOUT)
+         while timeout > timer and not (charger.connected and charger.allPropsInitialized):
+-            try:
+-                await asyncio.sleep(1)
+-            except asyncio.CancelledError:
+-                if created:
+-                    charger.disconnect()
+-                raise
++            await asyncio.sleep(1)
+             timer+=1
+         if not charger.connected:
+             _LOGGER.error("%s - async_ConnectCharger: Timeout - charger not connected: %s (%s sec)", entry_or_device_id, charger.connected, timeout)
+             _LOGGER.error("%s - async_ConnectCharger: Try to restart charger via Wattpilot app", entry_or_device_id)
+-            if created:
++            if charger is not None:
+                 await async_DisconnectCharger(entry_or_device_id, charger)
+             return False
+         elif not charger.allPropsInitialized: 
+             _LOGGER.error("%s - async_ConnectCharger: Timeout - charger not initialized: %s (%s sec)", entry_or_device_id, charger.allPropsInitialized, timeout) 
+-            if created:
++            if charger is not None:
+                 await async_DisconnectCharger(entry_or_device_id, charger)
+             return False
+-        elif not timeout > timer:
+-            _LOGGER.error("%s - async_ConnectCharger: Timeout - unknown reason: %s sec", entry_or_device_id, timeout)
+-            if created:
+-                await async_DisconnectCharger(entry_or_device_id, charger)
+-            return False
++    except asyncio.CancelledError:
++        await async_DisconnectCharger(entry_or_device_id, charger)
++        raise
+     except Exception as e:
+         _LOGGER.error("%s - async_ConnectCharger: Initialize charger failed: %s (%s.%s)", entry_or_device_id, str(e), e.__class__.__module__, type(e).__name__)
+-        if created:
++        if charger is not None:
+             await async_DisconnectCharger(entry_or_device_id, charger)
+         return False
+ 
+--- a/wattpilot/src/wattpilot/__init__.py
++++ b/wattpilot/src/wattpilot/__init__.py
+@@ -412,7 +412,7 @@
+     def connect(self):
+         """Start the websocket task on the running event loop; it reconnects whenever the socket drops."""
+         if self._task is not None and not self._task.done():
+-            self._task.cancel()
++            return
+         self._stop = False
+         self._task = asyncio.get_running_loop().create_task(self._run(), name="wattpilot websocket")
+         _LOGGER.info("connect: Wattpilot connecting")
+@@ -620,6 +620,7 @@
+             self._property_callback(name,value)
+ 
+     def __on_hello(self,message):
++        self._allPropsInitialized = False
+         _LOGGER.info("Connected to WattPilot Serial %s",message["serial"])
+         if "hostname" in message:
+             self._name=message["hostname"]

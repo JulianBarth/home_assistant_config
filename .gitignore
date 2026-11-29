@@ -64,6 +64,7 @@ diagnostics/
 !tools/wattpilot-next-trip.patch
 !tools/test_wattpilot_runtime.py
 !tools/wattpilot-runtime-repair.patch
+!tools/wattpilot-0.4.1-local.patch
 !tools/repair_hacs_catalog.py
 !tests/test_hacs_catalog_repair.py
 !tools/test_entsoe_domain.py
