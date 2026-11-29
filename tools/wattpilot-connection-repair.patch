@@ -1,48 +1,56 @@
---- a/custom_components/wattpilot/__init__.py
-+++ b/custom_components/wattpilot/__init__.py
-@@ -55,0 +56 @@
-+    charger = None
-@@ -67 +68 @@
--        async_DisconnectCharger(entry.entry_id, charger)
-+        await async_DisconnectCharger(entry.entry_id, charger)
-@@ -81 +82 @@
--        async_DisconnectCharger(entry.entry_id, charger)
-+        await async_DisconnectCharger(entry.entry_id, charger)
+--- a/custom_components/wattpilot/manifest.json
++++ b/custom_components/wattpilot/manifest.json
+@@ -11 +11 @@
+-  "version": "0.4.0"
++  "version": "0.4.0+local.2"
 --- a/custom_components/wattpilot/utils.py
 +++ b/custom_components/wattpilot/utils.py
-@@ -294,0 +295 @@
-+        await async_DisconnectCharger(entry_or_device_id, charger)
-@@ -306,0 +308 @@
-+            await async_DisconnectCharger(entry_or_device_id, charger)
-@@ -310,4 +312,7 @@
--            return False
+@@ -287 +286,0 @@
+-    created = charger is None
+@@ -312 +311 @@
+-        if created and charger is not None:
++        if charger is not None:
+@@ -326 +325 @@
+-            if created:
++            if charger is not None:
+@@ -331 +330 @@
+-            if created:
++            if charger is not None:
+@@ -334,5 +333,3 @@
 -        elif not timeout > timer:
 -            _LOGGER.error("%s - async_ConnectCharger: Timeout - unknown reason: %s sec", entry_or_device_id, timeout)
+-            if created:
+-                await async_DisconnectCharger(entry_or_device_id, charger)
 -            return False
-+            await async_DisconnectCharger(entry_or_device_id, charger)
-+            return False
 +    except asyncio.CancelledError:
-+        # HA can cancel setup during a reload or shutdown, before timeout.
-+        # CancelledError is not an Exception on supported Python versions.
 +        await async_DisconnectCharger(entry_or_device_id, charger)
 +        raise
-@@ -315,0 +321 @@
-+        await async_DisconnectCharger(entry_or_device_id, charger)
+@@ -341 +338 @@
+-        if created:
++        if charger is not None:
+--- a/custom_components/wattpilot/wattpilot/PKG-INFO
++++ b/custom_components/wattpilot/wattpilot/PKG-INFO
+@@ -3 +3 @@
+-Version: 0.2.2h
++Version: 0.2.2j
 --- a/custom_components/wattpilot/wattpilot/src/wattpilot/__init__.py
 +++ b/custom_components/wattpilot/wattpilot/src/wattpilot/__init__.py
-@@ -305,2 +305,6 @@
+@@ -27 +27 @@
+-__version__ = '0.2.2h'
++__version__ = '0.2.2j'
+@@ -312 +312,3 @@
 -        """Start the websocket and reconnect whenever it drops."""
--        self._stop = False
 +        """Run one reconnect worker per charger, with interruptible shutdown."""
 +        if self._wst.is_alive():
 +            return
+@@ -313,0 +316,3 @@
 +        # Each worker owns its stop event. A later connect cannot revive it.
 +        stop_event = threading.Event()
 +        self._stop_event = stop_event
-@@ -309 +313 @@
+@@ -316 +321 @@
 -            while not self._stop:
 +            while not stop_event.is_set():
-@@ -311,5 +315,2 @@
+@@ -318,5 +323,2 @@
 -                    try:
 -                        self._wsapp.run_forever(reconnect=RECONNECT_SECONDS)
 -                    except TypeError:
@@ -50,26 +58,34 @@
 -                        self._wsapp.run_forever()
 +                    # The outer loop is the sole owner of reconnection.
 +                    self._wsapp.run_forever()
-@@ -318 +319,2 @@
+@@ -325 +327,2 @@
 -                if self._stop:
 +                self._set_disconnected()
 +                if stop_event.is_set():
-@@ -320 +321,0 @@
+@@ -327 +329,0 @@
 -                self._set_disconnected()
-@@ -322 +323,2 @@
+@@ -329 +331,2 @@
 -                sleep(RECONNECT_SECONDS)
 +                if stop_event.wait(RECONNECT_SECONDS):
 +                    break
-@@ -326 +327,0 @@
+@@ -333 +335,0 @@
 -        _LOGGER.info("connect: Wattpilot connected")
-@@ -329,2 +330,4 @@
+@@ -336 +338 @@
 -        """Close the socket and stop reconnecting."""
--        self._stop = True
 +        """Stop the reconnect worker before closing the socket."""
+@@ -337,0 +340,3 @@
 +        stop_event = getattr(self, '_stop_event', None)
 +        if stop_event is not None:
 +            stop_event.set()
-@@ -336 +338,0 @@
+@@ -343 +347,0 @@
 -        _LOGGER.info("disconnect: Wattpilot disconnected")
-@@ -451,0 +454 @@
+@@ -458,0 +463 @@
 +        self._allPropsInitialized = False
+--- a/tests/test_utils.py
++++ b/tests/test_utils.py
+@@ -139 +139 @@
+-    async def test_existing_charger_kept_on_failed_reconnect(self):
++    async def test_existing_charger_disconnected_on_failed_reconnect(self):
+@@ -145 +145 @@
+-        assert existing.disconnect_calls == 0
++        assert existing.disconnect_calls == 1

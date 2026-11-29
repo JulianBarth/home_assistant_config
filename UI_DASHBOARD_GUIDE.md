@@ -1,6 +1,6 @@
 # Home energy dashboard
 
-Updated 16 October 2026. The dashboard now has four primary tabs, responsive Sections layouts, and an energy-specific light/dark theme. Existing detail URLs remain valid.
+Updated 17 November 2026. The dashboard has four primary tabs, responsive Sections layouts, and a light/dark theme.
 
 ## Overview
 
@@ -8,7 +8,9 @@ The read-only summary shows battery charge, the effective manual or smart target
 
 The energy-flow card shows solar, grid, battery, household, and car power. On a phone, Overview uses a compact device grid. Select a device to open its sensor details. The Energy tab retains the expanded connected diagram.
 
-Controls contain only user preferences: automatic battery charging, manual charging, and smart car charging. The manual target appears while manual charging is enabled. Operational flags such as “charging active” are read-only elsewhere in the dashboard.
+Set the manual battery target before turning on **Charge to manual target**. The **Battery options** shortcut opens the manual discharge limit. Find the smart car charging switch on Charging or Settings.
+
+The **Next Trip** card shows the wallbox mode and power above the departure form. Choose a time and the energy to add, then select **Set Next Trip**. The day hint uses Home Assistant’s timezone. The success message requires matching charger mode, energy, and a fresh departure-time confirmation. **Use Eco** returns the wallbox to solar charging.
 
 Alerts appear for unconfirmed grid conditions, island operation, a paused car boost, or a reported Tibber Pulse problem. The remaining cards show car status, the price/solar outlook, and estimated monthly price advantage. The price-advantage caveat still excludes storage losses, wear, and export opportunity cost.
 
@@ -28,9 +30,7 @@ Numeric power charts use kW, price charts use ct/kWh, and battery charts use %. 
 
 Settings are grouped into Battery reserve, Price rules, Household schedule, Car solar boost, Car cheap-grid charging, Solar thresholds, and System parameters. Schedule helpers retain their existing decimal-hour values, with a visible conversion explanation.
 
-System tools link to Diagnostics, Algorithm details, Manual service actions, and History. These are subviews, so they do not occupy the primary tab bar. Every one of the original 113 entity references remains available in the dashboard.
-
-Manual script rows describe their effect in a confirmation. They directly change operating settings; automatic control may subsequently override them. The redesign does not modify scripts, automation priorities, or control thresholds.
+System tools link to Diagnostics, Algorithm details, Manual service actions, and History. The manual battery switches send requests to the battery coordinator, which applies the current grid and battery checks.
 
 ## Visual system and local preview
 
@@ -43,13 +43,12 @@ Serve this repository over localhost and open `previews/energy-flow.html`. It re
 ## Validation and installation
 
 ```sh
-node --check www/energy-flow-card.js
-node tests/test_energy_flow.cjs
+node --test tests/*.cjs
 python -m unittest discover -s tests -v
 ```
 
 Python tests require `tests/requirements.txt`. They cover existing control regressions plus dashboard navigation, read-only flags, action confirmations, and unavailable-data templates.
 
-Install `ui-lovelace.yaml`, `configuration.yaml`, `www/energy-flow-card.js`, and `themes/energy-calm.yaml` together, after backing up the live versions. Run `ha core check`. Reload themes/resources if available, or restart Home Assistant to register the updated resource URL. Refresh the browser afterwards.
+Install `ui-lovelace.yaml`, `configuration.yaml`, `scripts.yaml`, the custom cards in `www/`, and `themes/energy-calm.yaml` together, after backing up the live versions. Run `ha core check` and restart Home Assistant to register the resource and script fields. Refresh the browser afterwards.
 
 The custom-card preview can be inspected without logging in. Full native dashboard rendering requires an authenticated Home Assistant session; configuration validation does not replace that visual check.

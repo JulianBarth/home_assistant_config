@@ -47,6 +47,7 @@ class TemplateRig(Rig):
                                 is_number=number,
                                 state_attr=lambda e, a: self.attrs.get((e, a)))
         self.env.filters['as_local'] = lambda d: d.astimezone(ZONE)
+        self.env.filters['to_json'] = json.dumps
 
     def tracker(self, previous, trigger):
         self.env.globals.update(this=SimpleNamespace(attributes={'data': previous}),
@@ -134,7 +135,9 @@ class ForecastTests(unittest.TestCase):
             self.assertEqual(self.debug(rig)['expected_solar_wh'],expected)
         # The actual target must follow today's low solar, not tomorrow's sunshine.
         rig=self.planner('2026-10-17T01:00:00+02:00')
-        self.assertGreater(float(rig.render(SENSORS['Battery Optimization Data']['state'])),15)
+        self.assertGreater(self.debug(rig)['calculated_target'], 15)
+        # Demand need alone cannot justify a grid purchase without published prices.
+        self.assertEqual(float(rig.render(SENSORS['Battery Optimization Data']['state'])), 15)
 
     def test_friday_and_sunday_evening_use_next_morning_schedule(self):
         for when,wake in [('2026-10-16T23:00:00+02:00',7.5),

@@ -1,13 +1,22 @@
 # Running the project tests
 
-From the project root, create an isolated environment and install the two
+`test_charging_policy.py` exercises household-first Default/Next Trip and Eco
+protection, execution ordering, native request units and confirmations, and
+quantity-aware economic dispatch. `tools/test_wattpilot_next_trip.py` checks
+the installed departure-time service overlay, including DST and failed readback:
+
+```sh
+python3 tools/test_wattpilot_next_trip.py /path/to/custom_components/wattpilot
+```
+
+From the project root, create an isolated environment and install the
 dependencies pinned in `requirements.txt`:
 
 ```sh
 python3 -m venv .venv
 .venv/bin/python -m pip install -r tests/requirements.txt
 .venv/bin/python -m unittest discover -s tests -v
-node --test tests/test_energy_flow.cjs
+node --test tests/*.cjs
 ```
 
 The tests run locally without contacting Home Assistant or changing hardware.
@@ -54,9 +63,42 @@ The separate Wattpilot helper tests run against an extracted installation:
 python3 tools/test_wattpilot_connection.py /path/to/custom_components/wattpilot
 ```
 
-All **11 connection tests** pass against the repaired helper. The source patch
+All **22 connection/initialization tests** pass against the repaired v0.4.0
+build, covering new clients, existing-client reconnects and initialization reset
+on a fresh hello. The source patch
 is `tools/wattpilot-connection-repair.patch`; see `WATTPILOT_REPAIR.md` for the
 installation baseline and application instructions.
+
+`tools/test_wattpilot_runtime.py` adds nine offline regressions for firmware
+announcements, diagnostics running outside the event loop, and charger device
+lookup using the current Home Assistant API. Run against an extracted install:
+
+```sh
+.venv/bin/python tools/test_wattpilot_runtime.py /path/to/custom_components/wattpilot
+```
+
+The matching `tools/wattpilot-runtime-repair.patch` applies to the installed
+v0.4.0 overlay after the connection and Next Trip repairs. See
+`BUG_REVIEW_2026-11-15.md` for the failing baseline, successful patch replay,
+remaining log findings and deployment boundary.
+
+The follow-up adds execution-time grid-loss tests for Next Trip, reload-entry
+resolution, strict departure readback and disconnect handling (11 native
+departure tests total). Six `test_hacs_catalog_repair.py` tests cover the
+confirmed uninstalled Afvalhulp catalog duplicate, preserving installed entries
+and unrelated metadata. The runtime patch now produces `0.4.0+local.4` from
+the installed Next Trip overlay `0.4.0+local.3`.
+
+Four additional identity tests cover the ENTSO-e sensor-domain correction,
+including all nine sensor descriptions and unchanged unique/device IDs:
+
+```sh
+.venv/bin/python tools/test_entsoe_domain.py /path/to/custom_components/entsoe
+```
+
+`tools/entsoe-domain-repair.patch` applies to v0.7.5 and produces the local
+`0.7.5+local.1` overlay. Live registry comparison checks that existing entity IDs
+and customized names remain unchanged.
 
 `DischargeCommandBoundaryTests` covers delayed watchdog execution after master-off
 and rejects invalid percentages before Modbus register conversion.
@@ -73,3 +115,8 @@ use EUR/kWh and Cent/kWh and are compared after conversion.
 `DiagnosticReloadTests` reproduces the two live errors caused by missing entity
 check attributes during reload, verifies an unavailable-data message instead of
 an exception or false all-clear, and retains normal healthy/problem reports.
+
+`test_price_bridge.py` covers conservative charging caps until published cheaper
+tariffs, gaps/conflicts, negative prices, the repeated DST hour and production
+payload/target wiring. `test_battery_assessment.py` checks corrected-accounting
+selection, cycle deduplication, invalid telemetry and timestamp boundaries.

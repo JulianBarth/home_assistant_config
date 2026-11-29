@@ -23,6 +23,8 @@ def backtest(records, start='2026-07-01'):
             if r.get('trigger') != 'periodic' or local.hour not in (22, 23, 0, 1, 2, 3, 4) or local.minute % 15:
                 continue
             i, car = r['inverter'], r['car']
+            if 'power_valid' in i and i['power_valid'] is not True:
+                continue
             vals = [number(i.get('grid_w'), None, -100000, 100000),
                     number(i.get('ac_w'), None, -100000, 100000),
                     number(car.get('wallbox_w'), None, 0, 50)]

@@ -18,6 +18,8 @@ lovelace:
       type: module
     - url: /local/energy-flow-card.js?v=20261025-4
       type: module
+    - url: /local/next-trip-card.js?v=20261117-1
+      type: module
     - url: /hacsfiles/ha-sankey-chart/ha-sankey-chart.js
       type: module
     - url: /hacsfiles/power-flow-card-plus/power-flow-card-plus.js
@@ -37,6 +39,9 @@ lovelace:
 # NOTE: no `initial:` on helpers — HA would reset them to that value on every
 # restart, silently wiping UI-tuned parameters. Values now persist via restore.
 input_boolean:
+  charging_household_policy_initialized:
+    name: Household charging policy initialized
+    icon: mdi:check-circle-outline
   grid_outage_active:
     name: Confirmed Grid Outage Active
     icon: mdi:transmission-tower-off
@@ -51,6 +56,10 @@ input_boolean:
     icon: mdi:state-machine
   manual_battery_charge:
     name: Manual Battery Charge
+  manual_battery_discharge_limit:
+    name: Manual Battery Discharge Limit
+    initial: false
+    icon: mdi:battery-lock
 
   # Car smart charging (solar-backed boost + cheap grid windows)
   car_smart_charging_on:
@@ -77,6 +86,12 @@ input_boolean:
 # restarts (unlike entity last_changed) so the restore notification can
 # report the real outage duration even if HA rebooted mid-outage
 input_datetime:
+  car_next_trip_ready_by:
+    name: Car ready by
+    has_date: false
+    has_time: true
+    icon: mdi:clock-outline
+
   grid_outage_start:
     name: Grid Outage Started
     has_date: true
@@ -92,6 +107,15 @@ input_datetime:
     icon: mdi:bell-outline
 
 input_number:
+  car_next_trip_energy_kwh:
+    name: Energy to add
+    min: 1
+    max: 100
+    step: 1
+    mode: box
+    unit_of_measurement: "kWh"
+    icon: mdi:battery-plus-outline
+
   battery_target_soc:
     name: Battery Target SoC
     min: 0
@@ -239,7 +263,7 @@ input_number:
   # needed by the house before solar production recovers.
   battery_surplus_safety_margin_wh:
     name: Battery Surplus Safety Margin
-    min: 0
+    min: 700
     max: 3000
     step: 100
     unit_of_measurement: "Wh"
@@ -433,12 +457,15 @@ command_line:
           capacity_wh=states('input_number.battery_capacity_wh'),
           reserve_soc=reserve, soc=(states('sensor.reading_energy_battery_soc_scaled') | float(0) / 100) if is_number(states('sensor.reading_energy_battery_soc_scaled')) else 0, car_floor_soc=floor,
           safety_margin_wh=states('input_number.battery_surplus_safety_margin_wh'),
+          wear_cost_ct=states('input_number.battery_wear_cost_per_kwh'),
+          max_charge_power_w=([states('input_number.battery_charge_rate_max') | float(6000), 6000] | min),
           low_solar_threshold_wh=states('input_number.low_solar_threshold_wh'),
           solar_confidence_pct=states('input_number.car_boost_solar_confidence_pct'),
           forecast_updated_at=states('sensor.solcast_pv_forecast_zeitpunkt_letzter_api_abruf'),
           today_solar_kwh=states('sensor.solcast_pv_forecast_prognose_verbleibende_leistung_heute'),
           tomorrow_solar_kwh=states('sensor.solcast_pv_forecast_prognose_morgen'),
-          forecast=periods.rows) -%}
+          forecast=periods.rows,
+          prices=(state_attr('sensor.tibber_cached_energy_prices', 'today') or []) + (state_attr('sensor.tibber_cached_energy_prices', 'tomorrow') or [])) -%}
         {{- payload | to_json | base64_encode -}}'
       scan_interval: 300
       command_timeout: 30

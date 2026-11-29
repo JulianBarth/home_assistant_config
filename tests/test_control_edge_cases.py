@@ -432,12 +432,12 @@ class DischargeFallbackTests(unittest.TestCase):
         return float(rig.render(SENSORS['Discharge Limit Percentage']['state']))
 
     def test_import_fallback_subtracts_car_load(self):
-        # Total load 4 kW; 3 kW car leaves 1 kW house (+15% margin).
-        self.assertEqual(self.limit(grid=3000, ac=1000, wallbox=3000), 11.5)
+        # Total load 4 kW; 3 kW car leaves 1 kW house (+5% measurement margin).
+        self.assertEqual(self.limit(grid=3000, ac=1000, wallbox=3000), 10.5)
 
     def test_smoothed_reading_takes_precedence_over_noisy_power_snapshot(self):
         self.assertEqual(self.limit(grid=9000, ac=1000, wallbox=3000,
-                                    smoothed='1000'), 11.5)
+                                    smoothed='1000'), 10.5)
 
     def test_limit_is_clamped_for_zero_and_extreme_house_load(self):
         for house, expected in [('0', 1), ('20000', 100)]:
@@ -447,11 +447,11 @@ class DischargeFallbackTests(unittest.TestCase):
 
     def test_export_fallback_counts_only_actual_house_demand(self):
         # 6 kW inverter = 2 kW export + 3 kW car + 1 kW house.
-        self.assertEqual(self.limit(grid=-2000, ac=6000, wallbox=3000), 11.5)
+        self.assertEqual(self.limit(grid=-2000, ac=6000, wallbox=3000), 10.5)
 
     def test_fallback_includes_balcony_ac_generation(self):
         self.assertEqual(self.limit(grid=-2200, ac=6000, wallbox=3000,
-                                    balcony=200), 11.5)
+                                    balcony=200), 10.5)
 
 
 class DischargeCommandBoundaryTests(unittest.TestCase):
@@ -473,7 +473,7 @@ class DischargeCommandBoundaryTests(unittest.TestCase):
                 rig.registers = {40365: 10000, 40366: 10000}
                 rig.states['sensor.discharge_limit_percentage'] = value
                 rig.run(SCRIPTS['set_dynamic_discharge_limit']['sequence'])
-                self.assertEqual(rig.registers, {40365: 1000, 40366: 10000})
+                self.assertEqual(rig.registers, {40365: 100, 40366: 10000})
 
     def test_valid_discharge_percentage_boundaries_are_preserved(self):
         for value, expected in [('1', 100), ('11.5', 1150), ('100', 10000)]:
@@ -482,6 +482,66 @@ class DischargeCommandBoundaryTests(unittest.TestCase):
                 rig.states['sensor.discharge_limit_percentage'] = value
                 rig.run(SCRIPTS['set_dynamic_discharge_limit']['sequence'])
                 self.assertEqual(rig.registers[40365], expected)
+
+
+class ManualDashboardRequestTests(unittest.TestCase):
+    def test_charge_buttons_only_submit_or_cancel_the_manual_request(self):
+        rig = Rig(active=False)
+        rig.run(SCRIPTS['start_battery_charging']['sequence'])
+        self.assertEqual(rig.states('input_boolean.manual_battery_charge'), 'on')
+        self.assertEqual(rig.calls, ['input_boolean.turn_on'])
+        rig.run(SCRIPTS['cancel_manual_battery_charging']['sequence'])
+        self.assertEqual(rig.states('input_boolean.manual_battery_charge'), 'off')
+
+    def test_manual_discharge_request_uses_coordinator_and_restores_on_cancel(self):
+        rig = Rig(active=False)
+        rig.states['binary_sensor.should_stop_charging'] = 'off'
+        rig.run(SCRIPTS['start_limit_discharging']['sequence'])
+        self.assertEqual(rig.calls, ['input_boolean.turn_on'])
+        rig.run(COORDINATOR['action'])
+        self.assertEqual(rig.registers, {40365: 1000, 40366: 10000})
+        self.assertEqual(rig.states('input_boolean.battery_no_discharging_active'), 'on')
+        rig.run(SCRIPTS['stop_limit_discharging']['sequence'])
+        rig.run(COORDINATOR['action'])
+        self.assertEqual(rig.states('switch.storctl_mod'), 'off')
+
+    def test_grid_loss_during_charge_readback_prevents_activation(self):
+        rig = Rig(manual=True, active=False)
+        class GridLossStates(type(rig.states)):
+            def __setitem__(self, entity, value):
+                super().__setitem__(entity, value)
+                if entity == 'sensor.percent_max_discharge_rte':
+                    super().__setitem__('binary_sensor.grid_control_ready', 'off')
+        rig.states = GridLossStates(rig.states)
+        rig.env.globals['states'] = rig.states
+        rig.run(SCRIPTS['charge_battery_to_target']['sequence'])
+        self.assertEqual(rig.states('input_boolean.battery_charging_active'), 'off')
+        self.assertNotIn('switch.turn_on', rig.calls)
+        self.assertEqual(rig.states('switch.storctl_mod'), 'off')
+
+    def test_unacknowledged_charge_registers_do_not_enable_storage_control(self):
+        rig = Rig(manual=True, active=False)
+        class StaleReadbackStates(type(rig.states)):
+            def __setitem__(self, entity, value):
+                super().__setitem__(entity, '100' if entity == 'sensor.percent_max_discharge_rte' else value)
+        rig.states = StaleReadbackStates(rig.states)
+        rig.env.globals['states'] = rig.states
+        rig.run(SCRIPTS['charge_battery_to_target']['sequence'])
+        self.assertEqual(rig.states('input_boolean.battery_charging_active'), 'off')
+        self.assertNotIn('switch.turn_on', rig.calls)
+
+    def test_failed_taper_floor_write_never_lowers_the_ceiling(self):
+        rig = Rig(manual=True, soc=78, target=80, active=False)
+
+        class FailedFloorWrite(dict):
+            def __setitem__(self, address, value):
+                if (address, value) != (40365, -5000):
+                    super().__setitem__(address, value)
+
+        rig.registers = FailedFloorWrite(rig.registers)
+        rig.run(SCRIPTS['charge_battery_to_target']['sequence'])
+        self.assertEqual(rig.states('input_boolean.battery_charging_active'), 'off')
+        self.assertEqual(rig.registers, {40365: 10000, 40366: 10000})
 
 
 if __name__ == '__main__':

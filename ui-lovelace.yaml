@@ -57,90 +57,34 @@ views:
             grid_options:
               columns: full
               rows: auto
-          - type: tile
-            entity: sensor.netzspannungsstatus
-            name: Ortsnetz · Beitrag & Kosten
-            icon: mdi:transmission-tower
-            vertical: false
-            tap_action:
-              action: navigate
-              navigation_path: /energy-overview/ortsnetz
-            icon_tap_action:
-              action: navigate
-              navigation_path: /energy-overview/ortsnetz
-            grid_options:
-              columns: full
-              rows: auto
       - type: grid
         column_span: 1
         cards:
+          - &next_trip_controls
+            type: custom:next-trip-card
+            grid_options:
+              columns: full
+              rows: auto
           - type: entities
-            title: Controls
+            title: Home battery controls
             show_header_toggle: false
             entities:
               - entity: input_boolean.battery_automation_on
-                name: Automatic battery charging
+                name: Automatic charging
+              - entity: input_number.manual_charge_target_soc
+                name: Manual charge target
               - entity: input_boolean.manual_battery_charge
-                name: Manual charging
-              - entity: input_boolean.car_smart_charging_on
-                name: Smart car charging
-            grid_options:
-              columns: full
-              rows: auto
-          - type: conditional
-            conditions:
-              - entity: input_boolean.manual_battery_charge
-                state: 'on'
-            card:
-              type: entities
-              title: Manual charging target
-              show_header_toggle: false
-              entities:
-                - entity: input_number.manual_charge_target_soc
-                  name: Charge to
-            grid_options:
-              columns: full
-              rows: auto
-          - type: markdown
-            content: |
-              {% set price = states('sensor.tibber_cached_energy_prices') %}
-              {% set power = states('sensor.wattpilot_charging_power') %}
-              {% if is_state('input_boolean.car_cheap_grid_active', 'on') %}
-              **Cheap-grid charging**
-              {% if is_state('binary_sensor.tibber_cached_price_data_valid', 'on') and is_number(price) %}
-              {{ (price | float * 100) | round(1) }} ct/kWh ·
-              {% else %}
-              Price unavailable ·
-              {% endif %}
-              {{ (power | float / 1000) | round(2) ~ ' kW' if is_number(power) else 'Power unavailable' }}
-              {% elif is_state('input_boolean.car_boost_active', 'on') %}
-              **Solar boost running**
-              {% set budget = states('sensor.car_boost_energy_budget') %}
-              {{ (budget | float / 1000) | round(1) ~ ' kWh available from the home battery.' if is_number(budget) else 'Boost budget unavailable.' }}
-              {% elif is_state('input_boolean.car_boost_suppressed', 'on') %}
-              **Solar boost paused**
-              Reconnect the car to allow another boost.
-              {% elif is_state('input_boolean.car_smart_charging_on', 'off') %}
-              **Smart charging disabled**
-              {% elif is_state('binary_sensor.wattpilot_33175380_stecker', 'on') %}
-              **Connected, waiting**
-              Waiting for solar surplus, a viable boost, or a cheap-grid window.
-              {% elif is_state('binary_sensor.wattpilot_33175380_stecker', 'off') %}
-              **Car disconnected**
-              {% else %}
-              **Connection status unavailable**
-              {% endif %}
-            title: Car charging
+                name: Charge to manual target
             grid_options:
               columns: full
               rows: auto
           - type: button
-            name: Charging details
-            icon: mdi:lightning-bolt
+            name: Battery options
+            icon: mdi:battery-cog-outline
             show_state: false
             tap_action:
               action: navigate
-              navigation_path: /energy-overview/charging_logic
+              navigation_path: /energy-overview/manual_controls
             hold_action:
               action: none
             grid_options:
@@ -239,6 +183,20 @@ views:
       - type: grid
         column_span: 1
         cards:
+          - type: tile
+            entity: sensor.netzspannungsstatus
+            name: Ortsnetz · Beitrag & Kosten
+            icon: mdi:transmission-tower
+            vertical: false
+            tap_action:
+              action: navigate
+              navigation_path: /energy-overview/ortsnetz
+            icon_tap_action:
+              action: navigate
+              navigation_path: /energy-overview/ortsnetz
+            grid_options:
+              columns: full
+              rows: auto
           - type: markdown
             title: Grid charging price advantage
             content: |
@@ -292,7 +250,6 @@ views:
         text_only: true
         content: |-
           # Overview
-          Your home energy, clearly.
   - title: Energy
     path: energy_flow
     icon: mdi:transmission-tower
@@ -462,6 +419,10 @@ views:
     dense_section_placement: false
     theme: Energy calm
     sections:
+      - type: grid
+        column_span: 1
+        cards:
+          - *next_trip_controls
       - type: grid
         column_span: 2
         cards:
@@ -773,19 +734,19 @@ views:
               title: Car Boost Decision Detail
               content: |
                 {% set data = state_attr('sensor.car_boost_energy_budget', 'calculation_data') %}
-                {% if data %}
+                {% if data and data.model_valid %}
                 **Budget:** {{ states('sensor.car_boost_energy_budget') }} Wh &nbsp; | &nbsp;
                 **Floor:** {{ state_attr('sensor.car_boost_energy_budget', 'floor_soc') }}% &nbsp; | &nbsp;
                 **Viable:** {{ states('binary_sensor.car_boost_viable') }}
 
                 **Reason:** {{ data.decision_reason }}
 
-                ### Budget Constraints (minimum wins)
+                ### Household Protection
                 | Constraint | Value |
                 |-----------|-------|
-                | 1 — Battery above floor | {{ data.constraint_floor_wh }} Wh |
-                | 2 — Tonight still covered | {{ data.constraint_overnight_wh }} Wh |
-                | 3 — Sun can refill the loan | {{ data.constraint_solar_wh }} Wh |
+                | Minimum battery floor | {{ data.floor_soc }}% |
+                | Headroom after household needs | {{ data.constraint_bridge_wh }} Wh |
+                | Solar surplus after household use | {{ data.solar_surplus_wh }} Wh |
 
                 ### Inputs
                 | Parameter | Value |
@@ -1544,24 +1505,13 @@ views:
         column_span: 1
         cards:
           - type: entities
-            title: Hold SOC Test Scripts
+            title: Hold SOC Diagnostics
             show_header_toggle: false
             entities:
-              - entity: script.test_hold_soc_enable
-                name: 'TEST: Enable Hold SOC'
-                confirmation:
-                  text: 'Run test: enable hold soc? This changes battery operating settings; automatic control may
-                    later override them.'
-              - entity: script.test_hold_soc_disable
-                name: 'TEST: Disable Hold SOC'
-                confirmation:
-                  text: 'Run test: disable hold soc? This changes battery operating settings; automatic control
-                    may later override them.'
               - entity: script.test_hold_soc_status
-                name: 'TEST: Check Status'
+                name: Check Hold SOC Status
                 confirmation:
-                  text: 'Run test: check status? This changes battery operating settings; automatic control may
-                    later override them.'
+                  text: Show the current hold settings?
             grid_options:
               columns: full
               rows: auto
@@ -1593,33 +1543,6 @@ views:
       - type: grid
         column_span: 1
         cards:
-          - type: entities
-            title: Advanced Modbus Controls
-            show_header_toggle: false
-            entities:
-              - entity: script.set_limited_discharge
-                name: Set Limited Discharge
-                confirmation:
-                  text: Run set limited discharge? This changes battery operating settings; automatic control may
-                    later override them.
-              - entity: script.half_regular_charge
-                name: Half Regular Charge
-                confirmation:
-                  text: Run half regular charge? This changes battery operating settings; automatic control may
-                    later override them.
-              - entity: script.discharge_at_half_rate
-                name: Discharge at Half Rate
-                confirmation:
-                  text: Run discharge at half rate? This changes battery operating settings; automatic control may
-                    later override them.
-              - entity: script.set_dynamic_discharge_limit
-                name: Dynamic Discharge Limit
-                confirmation:
-                  text: Run dynamic discharge limit? This changes battery operating settings; automatic control
-                    may later override them.
-            grid_options:
-              columns: full
-              rows: auto
           - type: markdown
             title: System Architecture
             content: |
@@ -1960,65 +1883,22 @@ views:
         cards:
           - type: markdown
             title: Manual service actions
-            content: These actions directly change battery operation. For everyday charging, use the manual charging
-              switch and target on Overview. Automatic control may subsequently change service settings.
+            content: Manual charging uses the target below. The 10% discharge limit applies when battery
+              automation is on and the battery is free of higher-priority work, such as car charging
+              or reserve protection.
             grid_options:
               columns: full
               rows: auto
           - type: entities
-            title: Manual Control Scripts
+            title: Manual Battery Requests
             show_header_toggle: false
             entities:
-              - entity: script.start_battery_charging
-                name: Start Charging
-                icon: mdi:battery-charging
-                confirmation:
-                  text: Run start charging? This changes battery operating settings; automatic control may later
-                    override them.
-              - entity: script.stop_battery_charging
-                name: Stop Charging
-                icon: mdi:battery-off
-                confirmation:
-                  text: Run stop charging? This changes battery operating settings; automatic control may later
-                    override them.
-              - entity: script.start_limit_discharging
-                name: Limit Discharge
-                icon: mdi:battery-lock
-                confirmation:
-                  text: Run limit discharge? This changes battery operating settings; automatic control may later
-                    override them.
-              - entity: script.stop_limit_discharging
-                name: Stop Limit Discharge
-                icon: mdi:battery-unlock
-                confirmation:
-                  text: Run stop limit discharge? This changes battery operating settings; automatic control may
-                    later override them.
-              - type: divider
-              - entity: script.set_regular_charge
-                name: Set Regular Charge
-                confirmation:
-                  text: Run set regular charge? This changes battery operating settings; automatic control may later
-                    override them.
-              - entity: script.forced_half_recharge
-                name: Force Half Recharge
-                confirmation:
-                  text: Run force half recharge? This changes battery operating settings; automatic control may
-                    later override them.
-              - entity: script.forced_full_recharge
-                name: Force Full Recharge
-                confirmation:
-                  text: Run force full recharge? This changes battery operating settings; automatic control may
-                    later override them.
-              - entity: script.charge_battery_reduced_rate
-                name: Reduced Charge Rate
-                confirmation:
-                  text: Run reduced charge rate? This changes battery operating settings; automatic control may
-                    later override them.
-              - entity: script.hold_battery_soc
-                name: Hold Battery SoC
-                confirmation:
-                  text: Run hold battery soc? This changes battery operating settings; automatic control may later
-                    override them.
+              - entity: input_number.manual_charge_target_soc
+                name: Manual Charge Target
+              - entity: input_boolean.manual_battery_charge
+                name: Charge to Target
+              - entity: input_boolean.manual_battery_discharge_limit
+                name: Limit Discharge to 10%
             grid_options:
               columns: full
               rows: auto

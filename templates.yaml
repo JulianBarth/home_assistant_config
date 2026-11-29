@@ -246,25 +246,20 @@
           {{ current_soc <= target_soc }}
         {% endif %}
 
-# Stable car charging detection with hysteresis
+# Arm non-Eco protection before power starts; retain it through brief pauses.
 - binary_sensor:
     - name: "Car Charging Stable"
       unique_id: car_charging_stable
       device_class: battery_charging
-      icon: mdi:ev-station
+      icon: mdi:shield-car
+      delay_off:
+        seconds: 45
       state: >
-        {% set is_charging = is_state('sensor.wattpilot_carconnected', 'charging') %}
-        {% set wallbox_not_eco = not is_state('select.wattpilot_charging_mode', 'Eco') %}
-
-        {% if not (is_charging and wallbox_not_eco) %}
-          {{ false }}
-        {% else %}
-          {# Require the charging state to be stable for the configured hysteresis time #}
-          {% set last_changed = as_timestamp(states.sensor.wattpilot_carconnected.last_changed) %}
-          {% set now_ts = as_timestamp(now()) %}
-          {% set stable_seconds = states('input_number.car_charging_hysteresis_minutes') | float(default=1) * 60 %}
-          {{ (now_ts - last_changed) >= stable_seconds }}
-        {% endif %}
+        {% set mode = states('select.wattpilot_charging_mode') %}
+        {% set plugged = is_state('binary_sensor.wattpilot_33175380_stecker', 'on') %}
+        {% set power = states('sensor.wattpilot_charging_power') | float(-1) %}
+        {{ (plugged and mode in ['Default', 'Next Trip']) or power > 100
+           or (mode == 'Eco' and is_state('input_boolean.car_boost_active', 'on')) }}
 
     - name: "Solcast Update Due"
       unique_id: solcast_update_due
@@ -321,8 +316,8 @@
         {% set battery_capacity = battery_capacity if 1000 <= battery_capacity <= 50000 else 10000 %}
         {% set energy_deficit_wh = data.get('energy_deficit_wh', 0) %}
         {% set deficit_soc = energy_deficit_wh / battery_capacity * 100 %}
-        {% set max_grid_target = data.get('max_grid_target', default_target) %}
-        {% set calculated_target = data.get('calculated_target', default_target) %}
+        {% set max_grid_target = [data.get('max_grid_target', default_target), data.get('price_bridge_target', 100), data.get('economic_target_soc', 100)] | min %}
+        {% set calculated_target = [data.get('calculated_target', default_target), max_grid_target] | min %}
         {% set percentile = states('sensor.tibber_energy_price_percentile_next_12_hours') | float(100) %}
         {% set is_profitable = is_state('binary_sensor.battery_charging_is_profitable_enhanced', 'on') %}
         {% set price_data_valid = is_state('binary_sensor.tibber_cached_price_data_valid', 'on') %}
@@ -336,37 +331,14 @@
           100
         
         {# Priority 2: Not profitable to charge - maintain minimum #}
-        {# "Not Profitable" means: (Future Peak * 0.90) <= (Current Price + Wear) #}
+        {# The published-tariff household dispatch includes losses, wear and future purchases. #}
         {# It is cheaper to buy from grid later than to store now #}
         {% elif not is_profitable %}
           {{ default_target }}
 
-        {# Priority 3: Profitable + Very cheap (Bottom 10%) - Aggressive charging #}
-        {# Fill up + 20% buffer because it's a great price, but respect solar headroom #}
-        {% elif percentile <= 10 %}
-          {{ [[[calculated_target + 20, max_grid_target] | min, 100] | min, default_target] | max | round(0) }}
-
-        {# Priority 4: Profitable + Cheap (Bottom 25%) - Full Target #}
-        {# Fill up to cover the deficit #}
-        {% elif percentile <= 25 %}
-          {{ [[calculated_target, 100] | min, default_target] | max | round(0) }}
-
-        {# Priority 5: Profitable + Moderate (Bottom 50%) - Hedge #}
-        {# Charge a bit (80% of deficit) just in case #}
-        {% elif percentile <= 50 %}
-          {% set hedged_target = default_target + (deficit_soc * 0.8) %}
-          {{ [[[hedged_target, max_grid_target] | min, 100] | min, default_target] | max | round(0) }}
-        
-        {# Priority 6: Profitable but expensive time (Top 50%) #}
-        {# Even if profitable, we should wait for better prices if possible #}
-        {# Only charge if strict deficit requires it, but conservatively #}
-        {% elif percentile <= 70 and energy_deficit_wh > (battery_capacity * 0.5) %}
-          {% set conservative_target = default_target + (deficit_soc * 0.5) %}
-          {{ [[[conservative_target, max_grid_target] | min, 70] | min, default_target] | max | round(0) }}
-        
-        {# Default: Maintain minimum #}
         {% else %}
-          {{ default_target }}
+          {# Quantity and timing are jointly selected from actual household demand. #}
+          {{ [[data.get('economic_target_soc', default_target), max_grid_target] | min, default_target] | max | round(0) }}
         {% endif %}
       attributes:
         calculation_data: >
@@ -378,8 +350,8 @@
           {% set battery_capacity = battery_capacity if 1000 <= battery_capacity <= 50000 else 10000 %}
           {% set energy_deficit_wh = data.get('energy_deficit_wh', 0) %}
           {% set deficit_soc = energy_deficit_wh / battery_capacity * 100 %}
-          {% set max_grid_target = data.get('max_grid_target', default_target) %}
-          {% set calculated_target = data.get('calculated_target', default_target) %}
+          {% set max_grid_target = [data.get('max_grid_target', default_target), data.get('price_bridge_target', 100), data.get('economic_target_soc', 100)] | min %}
+          {% set calculated_target = [data.get('calculated_target', default_target), max_grid_target] | min %}
           {% set percentile = states('sensor.tibber_energy_price_percentile_next_12_hours') | float(100) %}
           {% set is_profitable = is_state('binary_sensor.battery_charging_is_profitable_enhanced', 'on') %}
           {% set price_data_valid = is_state('binary_sensor.tibber_cached_price_data_valid', 'on') %}
@@ -391,19 +363,16 @@
           {% elif is_negative_price %}
             {% set reason = "Negative price: charge to 100%" %}
           {% elif not is_profitable %}
-             {% set reason = "Not profitable: Buy later < Store now" %}
-          {% elif percentile <= 10 %}
-            {% set reason = "Bottom 10%: aggressive (+20%)" %}
-          {% elif percentile <= 25 %}
-            {% set reason = "Bottom 25%: full target" %}
-          {% elif percentile <= 50 %}
-            {% set reason = "Bottom 50%: 80% of target" %}
-          {% elif percentile <= 70 and energy_deficit_wh > (battery_capacity * 0.5) %}
-            {% set reason = "Bottom 70% + High Deficit: conservative" %}
+             {% set reason = "No economical grid purchase for forecast household demand" %}
           {% else %}
-            {% set reason = "Profitable but high percentile: minimum target" %}
+            {% set reason = "Published-tariff household plan: bounded economical quantity" %}
           {% endif %}
 
+          {% if model_valid and price_data_valid and is_profitable and not is_negative_price
+                and data.get('price_bridge_status') == 'cheaper_slot_bridge'
+                and data.get('price_bridge_target', 100) < data.get('calculated_target', default_target) %}
+            {% set reason = reason ~ "; capped for cheaper tariff at " ~ data.get('next_cheaper_at') %}
+          {% endif %}
           {{ dict(data, model_valid=model_valid, decision_reason=reason,
                   current_price_cents=current_price_cents, next_price_cents=next_price_cents,
                   price_drop_cents=next_price_cents-current_price_cents, price_percentile=percentile) }}
@@ -533,7 +502,6 @@
       state: >
         {# Use car_charging_stable (hysteresis-protected) to prevent mode flapping #}
         {% set car_charging = is_state('binary_sensor.car_charging_stable', 'on') %}
-        {% set wallbox_not_eco = not is_state('select.wattpilot_charging_mode', 'Eco') %}
         {% set should_charge = is_state('binary_sensor.should_start_charging', 'on') %}
         {% set is_charging = is_state('input_boolean.battery_charging_active', 'on') %}
         {% set should_stop = is_state('binary_sensor.should_stop_charging', 'on') %}
@@ -546,7 +514,7 @@
           normal
         {% elif manual_charge %}
           manual_charging
-        {% elif car_charging and wallbox_not_eco and automation_on %}
+        {% elif car_charging and automation_on %}
           {% if (should_charge or is_charging) and should_charge_during_car %}
             car_and_battery_charging
           {% else %}
@@ -676,17 +644,24 @@
         {# is unavailable/garbage (< 1000 W). #}
         {% set raw_max_power = states('sensor.reading_max_allowed_discharge_power') | float(default=10240) %}
         {% set battery_max_power = raw_max_power if raw_max_power >= 1000 else 10240 %}
+        {% set raw_soc = states('sensor.reading_energy_battery_soc_scaled') | float(-1) %}
+        {% set reserve = states('input_number.soc_target_default') | float(15) %}
 
         {% if not car_charging %}
           {{ 100 }}
+        {% elif not (is_number(states('sensor.reading_energy_main_meter'))
+                     and is_number(states('sensor.reading_energy_inverter_ac_output'))
+                     and is_number(states('sensor.wattpilot_charging_power'))) %}
+          {{ 1 }}
+        {% elif 0 < raw_soc <= reserve * 100 %}
+          {{ 1 }}
         {% else %}
-          {# Prefer the smoothed house-load sensor (3-min moving average) to avoid #}
-          {# feeding car-power fluctuations into the limit; fall back to the #}
-          {# signed grid + inverter AC + balcony AC - wallbox balance when unavailable. #}
+          {# Smooth load rises, but follow falls immediately so a recently stopped #}
+          {# household appliance cannot leave a large allowance available to the car. #}
           {% set smoothed_house_load = states('sensor.house_consumption_smoothed') | float(default=-1) %}
-          {% set surplus_extra_power = states('sensor.battery_surplus_discharge_power') | float(default=0) %}
           {% if smoothed_house_load >= 0 %}
-            {% set house_load = smoothed_house_load %}
+            {% set instant_house = states('sensor.house_consumption') | float(default=-1) %}
+            {% set house_load = [smoothed_house_load, instant_house] | min if instant_house >= 0 else smoothed_house_load %}
           {% else %}
             {# Calculate true house load (source-independent) #}
             {# Use the same signed balance as House Consumption: export reduces load. #}
@@ -698,10 +673,11 @@
             {% set house_load = [total_consumption - wallbox_power, 0] | max %}
           {% endif %}
 
-          {# Baseline covers house load only. The surplus sensor may add a small #}
-          {# price-aware budget when the battery is clearly overfilled for the #}
-          {# remaining night and a strong solar recovery is forecast. #}
-          {% set allowed_battery_power = (house_load * 1.15) + surplus_extra_power %}
+          {# Default/Next Trip are household-only. All Eco contributions share #}
+          {# the live remaining loan budget, including native surplus charging. #}
+          {% set eco = is_state('select.wattpilot_charging_mode', 'Eco') %}
+          {% set loan_power = states('sensor.car_battery_loan_power') | float(0) if eco else 0 %}
+          {% set allowed_battery_power = (house_load * 1.05) + loan_power %}
           {% set desired_limit = (allowed_battery_power / battery_max_power * 100) | round(1) %}
           {# Clamp between 1% (minimum to keep battery responsive) and 100% #}
           {{ [[desired_limit, 1.0] | max, 100] | min }}
@@ -714,32 +690,14 @@
       unique_id: battery_charging_is_profitable_enhanced
       icon: mdi:cash-check
       state: >
-        {% set current_price_cents = states('sensor.tibber_cached_energy_prices') | float(default=999) * 100 %}
-        {% set max_price_24h_cents = states('sensor.tibber_energy_highest_price_next_24_hours') | float(default=0) %}
-        {% set avg_price_12h_cents = states('sensor.tibber_energy_average_price_next_12_hours') | float(default=999) %}
-
-        {# Guard: if price data unavailable, don't charge speculatively #}
-        {% if max_price_24h_cents <= 0 or avg_price_12h_cents >= 999 %}
-          false
-        {% else %}
-          {# System parameters (all values in Cent/kWh) #}
-          {% set round_trip_efficiency = 0.90 %}
-          {% set battery_wear_cost_cents = states('input_number.battery_wear_cost_per_kwh') | float(default=2) %}
-          {% set min_spread_factor = 1.20 %}
-
-          {# Effective costs #}
-          {% set effective_charge_cost_cents = current_price_cents + battery_wear_cost_cents %}
-          {% set effective_discharge_value_cents = max_price_24h_cents * round_trip_efficiency %}
-
-          {# Profitable if: discharge value > charge cost #}
-          {# Value of stored energy = Highest future price * Efficiency #}
-          {# Cost of stored energy = Current price + Wear cost #}
-          {% set discharge_value = max_price_24h_cents * round_trip_efficiency %}
-          {% set charge_cost = current_price_cents + battery_wear_cost_cents %}
-
-          {# Profitable if we can sell/use it later for more than it costs now #}
-          {{ discharge_value > charge_cost }}
-        {% endif %}
+        {% set stamp = as_timestamp(states('sensor.reutlingen_energy_model'), default=0) | float(0) %}
+        {% set data = state_attr('sensor.reutlingen_energy_model', 'battery') or {} %}
+        {% set current = states('sensor.tibber_cached_energy_prices') | float(999) * 100 %}
+        {{ 0 <= as_timestamp(now()) - stamp < 900
+           and state_attr('sensor.reutlingen_energy_model', 'inputs_ready') == true
+           and is_state('binary_sensor.tibber_cached_price_data_valid', 'on')
+           and (current - data.get('economic_current_price_ct', -999)) | abs < 0.05
+           and data.get('economic_profitable', false) == true }}
 
 # Energy Flow Sensors for Visualization
 - sensor:
@@ -1523,7 +1481,9 @@
         {% set reserve = states('input_number.soc_target_default') | float(15) %}
         {% set floor = ([states('input_number.car_boost_min_soc') | float(30), reserve + 5] | max) + states('input_number.car_boost_floor_margin_pct') | float(10) %}
         {% set floor = ([floor, states('input_number.car_boost_island_floor_soc') | float(75)] | max) if is_state('binary_sensor.grid_available', 'off') else floor %}
-        {% set budget = [[d.get('budget_wh', 0), (soc-floor) / 100 * capacity * (state_attr('sensor.reutlingen_energy_model', 'discharge_efficiency') | float(0.95))] | min, 0] | max if model_valid else 0 %}
+        {% set efficiency = state_attr('sensor.reutlingen_energy_model', 'discharge_efficiency') | float(0.95) %}
+        {% set remaining = d.get('budget_wh', 0) + (soc - d.get('soc', soc)) / 100 * capacity * efficiency %}
+        {% set budget = [[d.get('budget_wh', 0), remaining, (soc-floor) / 100 * capacity * efficiency] | min, 0] | max if model_valid else 0 %}
         {{ budget | round(0) }}
       attributes:
         floor_soc: >
@@ -1544,8 +1504,26 @@
           {% set reserve = states('input_number.soc_target_default') | float(15) %}
           {% set floor = ([states('input_number.car_boost_min_soc') | float(30), reserve + 5] | max) + states('input_number.car_boost_floor_margin_pct') | float(10) %}
           {% set floor = ([floor, states('input_number.car_boost_island_floor_soc') | float(75)] | max) if is_state('binary_sensor.grid_available', 'off') else floor %}
-          {% set budget = [[d.get('budget_wh', 0), (soc-floor) / 100 * capacity * (state_attr('sensor.reutlingen_energy_model', 'discharge_efficiency') | float(0.95))] | min, 0] | max if model_valid else 0 %}
+          {% set efficiency = state_attr('sensor.reutlingen_energy_model', 'discharge_efficiency') | float(0.95) %}
+          {% set remaining = d.get('budget_wh', 0) + (soc - d.get('soc', soc)) / 100 * capacity * efficiency %}
+          {% set budget = [[d.get('budget_wh', 0), remaining, (soc-floor) / 100 * capacity * efficiency] | min, 0] | max if model_valid else 0 %}
           {{ dict(d, model_valid=model_valid, budget_wh=budget | round(0)) }}
+
+    - name: "Car Battery Loan Power"
+      unique_id: car_battery_loan_power
+      unit_of_measurement: W
+      device_class: power
+      state_class: measurement
+      icon: mdi:home-battery-outline
+      state: >
+        {% set budget = states('sensor.car_boost_energy_budget') | float(0) %}
+        {{ ([budget, 1500] | min) | round(0)
+           if is_state('select.wattpilot_charging_mode', 'Eco')
+           and is_state('input_boolean.car_smart_charging_on', 'on')
+           and is_state('input_boolean.battery_automation_on', 'on')
+           and is_state('binary_sensor.grid_control_ready', 'on')
+           and not is_state('input_boolean.battery_charging_active', 'on')
+           and not is_state('input_boolean.manual_battery_charge', 'on') else 0 }}
 
 - binary_sensor:
     - name: "Car Boost Viable"
@@ -1562,7 +1540,8 @@
         {% set suppressed = is_state('input_boolean.car_boost_suppressed', 'on') %}
         {% set data_valid = is_state('binary_sensor.inverter_data_valid', 'on') %}
         {% set battery_busy = is_state('input_boolean.battery_charging_active', 'on')
-                              or is_state('input_boolean.battery_no_discharging_active', 'on')
+                              or (is_state('input_boolean.battery_no_discharging_active', 'on')
+                                  and not is_state('binary_sensor.car_charging_stable', 'on'))
                               or is_state('input_boolean.manual_battery_charge', 'on') %}
         {% set soc = states('sensor.batterie_soc') | float(default=0) %}
         {% set raw_soc = states('sensor.reading_energy_battery_soc_scaled') | float(-1) %}
@@ -1751,3 +1730,19 @@
                month_kwh=m_kwh | round(8), month_cost_eur=m_cost | round(8), month_counterfactual_eur=m_cf | round(8), month_saved_eur=(m_cf - m_cost) | round(8), month_cycles=m_cycles,
                cycle_active=active, cycle_start=started, cycle_kwh=c_kwh | round(8), cycle_cost_eur=c_cost | round(8), cycle_counterfactual_eur=c_cf | round(8), last_cycle=last_cycle,
                sample_ts=stamp, sample_w=states('sensor.grid_to_battery') | float(0), sample_valid=valid, sample_price=tariff.price, sample_until=tariff.until, sample_day_avg=day_avg, unmeasured_seconds=missed | round(1)) }}
+
+# The integration emits this only after its native ftt property matches the request.
+- trigger:
+    - platform: event
+      event_type: wattpilot_next_trip_applied
+  conditions:
+    - condition: template
+      value_template: "{{ trigger.event.data.device_id == device_id('select.wattpilot_charging_mode') }}"
+  sensor:
+    - name: "Car Next Trip Charger Time"
+      unique_id: car_next_trip_charger_time
+      icon: mdi:clock-check-outline
+      state: "{{ trigger.event.data.local_time }}"
+      attributes:
+        confirmed_at: "{{ now().isoformat() }}"
+        seconds_since_midnight: "{{ trigger.event.data.seconds }}"

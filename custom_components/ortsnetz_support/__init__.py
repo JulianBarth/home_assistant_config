@@ -300,6 +300,8 @@ class Engine(DataUpdateCoordinator):
         # Only called inside the single existing battery coordinator. All normal
         # delayed scripts are gated while active/stopping; no second writer loop.
         async with self.lock:
+            if self.phase != 'active' or self.session is None:
+                return
             try:
                 x = self.active_guard()
                 q = self.session['quote']
