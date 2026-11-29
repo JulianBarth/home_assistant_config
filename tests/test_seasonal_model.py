@@ -64,6 +64,22 @@ class CalendarTests(unittest.TestCase):
 
 
 class ForecastTrustTests(unittest.TestCase):
+    def test_recovery_can_begin_mid_slot_but_needs_the_entire_forecast_hour(self):
+        for month in (3, 6, 9, 12):
+            with self.subTest(month=month):
+                start = instant(f'2026-{month:02d}-21T11:11:05+00:00')
+                slot = start.replace(minute=0, second=0)
+                rows = [dict(period_start=(slot + timedelta(minutes=30*i)).isoformat(),
+                             pv_estimate=4, pv_estimate10=3) for i in range(3)]
+                data = dict(forecast_updated_at=start, forecast=rows)
+                demand = Demand(start, data)
+                self.assertEqual(PV(start, data).recovery(start, demand), start)
+                for index, row in enumerate(rows):
+                    row['pv_estimate10'] = 0.1
+                    expected = slot + timedelta(minutes=30) if index == 0 else None
+                    self.assertEqual(PV(start, data).recovery(start, demand), expected)
+                    row['pv_estimate10'] = 3
+
     def test_recovery_must_cover_a_full_hour_before_sunset(self):
         data = settings('2026-12-21T15:30:00+01:00', 100)
         result = build_model(data)

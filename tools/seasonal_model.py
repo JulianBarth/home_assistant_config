@@ -239,14 +239,23 @@ class PV:
     def recovery(self, start, demand):
         """First full hour with forecast PV covering conservative household load."""
         start = instant(start)
-        cursor = datetime.fromtimestamp(math.ceil(start.timestamp() / 1800) * 1800, UTC)
+        cursor = start
         limit = start + timedelta(hours=24)
-        while cursor + timedelta(hours=1) <= limit:
-            sunset = solar_day(cursor.astimezone(ZONE).date())['sunset']
-            if cursor + timedelta(hours=1) <= sunset and all(self.watts(cursor + STEP * i) >= demand.watts(cursor + STEP * i, True)
-                   for i in range(4)):
-                return cursor
-            cursor += timedelta(minutes=30)
+        covered_since = None
+        while cursor < limit:
+            stop = min(limit, datetime.fromtimestamp((int(cursor.timestamp()) // 900 + 1) * 900, UTC))
+            sun = solar_day(cursor.astimezone(ZONE).date())
+            for boundary in (sun['sunrise'], sun['sunset']):
+                if cursor < boundary < stop:
+                    stop = boundary
+            if self.watts(cursor) >= demand.watts(cursor, True):
+                if covered_since is None:
+                    covered_since = cursor
+                if stop - covered_since >= timedelta(hours=1):
+                    return covered_since
+            else:
+                covered_since = None
+            cursor = stop
         return None
 
 
